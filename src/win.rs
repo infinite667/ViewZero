@@ -1,0 +1,998 @@
+use crate::browser::{Command::*, *};
+use std::{
+    cell::{Cell, RefCell},
+    ptr::{null, null_mut},
+};
+use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
+use windows::{
+    core::{Interface, Result as WinResult, PCWSTR, PWSTR},
+    Win32::{
+        Foundation::{HWND as Window, RECT as Bounds},
+        System::Com::*,
+    },
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::{Dwm::DwmSetWindowAttribute, Gdi::*, GdiPlus as gp},
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        HiDpi::*,
+        Input::KeyboardAndMouse::*,
+        Shell::{DefSubclassProc, SetWindowSubclass},
+        WindowsAndMessaging::*,
+    },
+};
+
+thread_local! {
+    static HWND_MAIN: Cell<HWND> = const { Cell::new(null_mut()) };
+    static SEARCH: Cell<HWND> = const { Cell::new(null_mut()) };
+    static EDIT: Cell<HWND> = const { Cell::new(null_mut()) };
+    static SCREEN: RefCell<Screen> = RefCell::default();
+    static STARTING: Cell<bool> = const {Cell::new(false)};
+    static ENV: RefCell<Option<ICoreWebView2Environment>> = const { RefCell::new(None) };
+    static PENDING: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
+    static POSTED: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
+    static SCALE: Cell<i32> = const { Cell::new(96) };
+}
+fn hwnd() -> HWND {
+    HWND_MAIN.get()
+}
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+fn px(x: i32) -> i32 {
+    x * SCALE.get() / 96
+}
+fn post(e: Event) {
+    POSTED.with_borrow_mut(|q| q.push(e));
+    unsafe {
+        PostMessageW(hwnd(), WM_APP, 0, 0);
+    }
+}
+
+#[path = "actions.rs"]
+mod actions;
+#[path = "lists.rs"]
+mod lists;
+#[path = "panel.rs"]
+mod panel;
+#[path = "protection.rs"]
+mod protection;
+#[path = "record.rs"]
+mod record;
+#[path = "site.rs"]
+mod site;
+#[path = "store.rs"]
+mod store;
+pub use site::{expect as popup, requested, Popup};
+pub fn utility(key: u32) {
+    unsafe {
+        PostMessageW(hwnd(), WM_APP + 5, key as usize, 0);
+    }
+}
+pub fn provider() -> &'static str {
+    if store::pref("duck") {
+        "https://duckduckgo.com/"
+    } else {
+        "https://www.google.com/search"
+    }
+}
+use protection::Shield;
+use std::rc::Rc;
+#[cfg(test)]
+#[path = "webview_tests.rs"]
+mod integration;
+pub struct View {
+    // True when a hidden page holds typed text, so it is never unloaded automatically.
+    typed: Rc<Cell<bool>>,
+    shield: Rc<Shield>,
+    ctrl: ICoreWebView2Controller,
+    web: ICoreWebView2,
+    id: u64,
+}
+impl Drop for View {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.ctrl.Close();
+        }
+    }
+}
+impl View {
+    pub fn navigate(&self, s: &str) {
+        unsafe {
+            if self.web.Navigate(PCWSTR(wide(s).as_ptr())).is_err() {
+                post(Event::Failed(self.id));
+            }
+        }
+    }
+    pub fn command(&self, c: Command) {
+        unsafe {
+            let _ = match c {
+                Back => self.web.GoBack(),
+                Forward => self.web.GoForward(),
+                _ => self.web.Reload(),
+            };
+        }
+    }
+    pub fn visible(&self, show: bool) {
+        unsafe {
+            if show {
+                bounds(&self.ctrl);
+            }
+            let _ = self.ctrl.SetIsVisible(show);
+            if show {
+                if let Ok(w) = self.web.cast::<ICoreWebView2_3>() {
+                    let _ = w.Resume();
+                }
+                return;
+            }
+            // Check for typed text first: a suspended page cannot answer.
+            let (typed, ctrl, web) = (self.typed.clone(), self.ctrl.clone(), self.web.clone());
+            typed.set(true);
+            let _ = self.web.ExecuteScript(
+                PCWSTR(wide(TYPED).as_ptr()),
+                &ExecuteScriptCompletedHandler::create(Box::new(move |_, result| {
+                    typed.set(result != "false");
+                    let mut shown = windows::core::BOOL::default();
+                    ctrl.IsVisible(&mut shown)?;
+                    if !shown.as_bool() && store::pref("sleep") && !audible(&web) {
+                        web.cast::<ICoreWebView2_3>()?
+                            .TrySuspend(&TrySuspendCompletedHandler::create(Box::new(|_, _| {
+                                Ok(())
+                            })))?;
+                    }
+                    Ok(())
+                })),
+            );
+        }
+    }
+    pub fn show(&self, show: bool) {
+        unsafe {
+            if show {
+                bounds(&self.ctrl);
+            }
+            let _ = self.ctrl.SetIsVisible(show);
+        }
+    }
+    pub fn idle(&self) -> bool {
+        !self.typed.get() && !audible(&self.web)
+    }
+    unsafe fn configure(&self) -> WinResult<()> {
+        let w = &self.web;
+        let mut actual = windows::core::BOOL::default();
+        w.cast::<ICoreWebView2_13>()?
+            .Profile()?
+            .IsInPrivateModeEnabled(&mut actual)?;
+        if actual.as_bool() != private() {
+            return Err(windows::Win32::Foundation::E_ACCESSDENIED.into());
+        }
+        self.shield.install(w, self.id)?;
+        let s = w.Settings()?.cast::<ICoreWebView2Settings4>()?;
+        s.SetAreHostObjectsAllowed(false)?;
+        s.SetIsWebMessageEnabled(false)?;
+        s.SetIsPasswordAutosaveEnabled(false)?;
+        s.SetIsGeneralAutofillEnabled(false)?;
+        s.SetAreDevToolsEnabled(true)?;
+        s.SetIsBuiltInErrorPageEnabled(false)?;
+        s.SetAreDefaultContextMenusEnabled(true)?;
+        s.SetAreBrowserAcceleratorKeysEnabled(true)?;
+        let profile = w.cast::<ICoreWebView2_13>()?.Profile()?;
+        let _ = profile.SetPreferredColorScheme(COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK);
+        if let Ok(p) = profile.cast::<ICoreWebView2Profile3>() {
+            let _ = p.SetPreferredTrackingPreventionLevel(if store::pref("strict") {
+                COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_STRICT
+            } else {
+                COREWEBVIEW2_TRACKING_PREVENTION_LEVEL_BALANCED
+            });
+        }
+        self.ctrl
+            .cast::<ICoreWebView2Controller4>()?
+            .SetAllowExternalDrop(false)?;
+        let mut token = 0;
+        let id = self.id;
+        w.add_SourceChanged(
+            &SourceChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(w) = sender {
+                    let mut url = PWSTR::null();
+                    w.Source(&mut url)?;
+                    post(Event::Source(id, take_pwstr(url)));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        site::install(w, id)?;
+        let v = w.cast::<ICoreWebView2_18>()?;
+        actions::install(&v)?;
+        let shield = self.shield.clone();
+        w.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+                shield.loading.set(false);
+                redraw();
+                if let (Some(w), Some(a)) = (sender, args) {
+                    let mut success = windows::core::BOOL::default();
+                    a.IsSuccess(&mut success)?;
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                    a.WebErrorStatus(&mut status)?;
+                    let mut http = 0;
+                    if let Ok(a) = a.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                        a.HttpStatusCode(&mut http)?;
+                    }
+                    // A download replaces the navigation and is reported as an abort.
+                    let untrusted = shield.untrusted.get();
+                    let ended = !untrusted && matches!(
+                        status,
+                        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED
+                            | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED
+                    );
+                    if success.as_bool() || http != 0 {
+                        shield.upgraded.take();
+                        if http >= 400 && shield.failed.get() {
+                            let text = site::refused(http);
+                            post(Event::Broken(id, Some((text, shield.address()))));
+                        }
+                    } else if ended {
+                    } else if let Some(url) = shield.upgraded.take() {
+                        post(Event::Broken(id, Some((site::INSECURE, url))));
+                    } else {
+                        let text = site::explain(if untrusted {
+                            COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
+                        } else {
+                            status
+                        });
+                        post(Event::Broken(id, Some((text, shield.address()))));
+                    }
+                    if success.as_bool() && !private() {
+                        let mut uri = PWSTR::null();
+                        w.Source(&mut uri)?;
+                        store::record("history", &take_pwstr(uri));
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let shield = self.shield.clone();
+        v.add_ServerCertificateErrorDetected(
+            &ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_, a| {
+                if let Some(a) = a {
+                    let mut uri = PWSTR::null();
+                    a.RequestUri(&mut uri)?;
+                    if shield.loading.get()
+                        && crate::shield::hostname(&take_pwstr(uri)) == *shield.host.borrow()
+                    {
+                        shield.untrusted.set(true);
+                    }
+                    a.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        v.add_LaunchingExternalUriScheme(
+            &LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, a| {
+                if let Some(a) = a {
+                    a.SetCancel(true)?;
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        self.ctrl.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(|_, args| {
+                if let Some(a) = args {
+                    let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                    let mut key = 0;
+                    a.KeyEventKind(&mut kind)?;
+                    a.VirtualKey(&mut key)?;
+                    if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                        || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+                    {
+                        if let Some(cmd) = shortcut(key) {
+                            a.SetHandled(true)?;
+                            post(Event::Cmd(cmd));
+                        }
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        Ok(())
+    }
+}
+const TYPED: &str = r#"(()=>{for(const e of document.querySelectorAll("input,textarea")){if(/^(hidden|search|submit|button|reset|image|checkbox|radio|range|color)$/.test(e.type)){if(/^(checkbox|radio)$/.test(e.type)&&e.checked!==e.defaultChecked)return true;continue}if(e.value)return true}for(const e of document.querySelectorAll("[contenteditable]"))if(e.isContentEditable&&e.textContent.trim())return true;return false})()"#;
+fn audible(web: &ICoreWebView2) -> bool {
+    let mut playing = windows::core::BOOL::default();
+    unsafe {
+        let _ = web
+            .cast::<ICoreWebView2_8>()
+            .and_then(|w| w.IsDocumentPlayingAudio(&mut playing));
+    }
+    playing.as_bool()
+}
+fn failed(id: u64) {
+    site::attach(id, None);
+    post(Event::Failed(id));
+}
+unsafe fn controller(env: &ICoreWebView2Environment, id: u64) {
+    let cb = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |_, ctrl| {
+        if let Some(ctrl) = ctrl {
+            if let Ok(web) = ctrl.CoreWebView2() {
+                let view = View {
+                    ctrl,
+                    web,
+                    id,
+                    typed: Rc::default(),
+                    shield: Rc::default(),
+                };
+                if view.configure().is_ok() {
+                    site::attach(id, Some(&view.web));
+                    post(Event::Ready(id, view));
+                    return Ok(());
+                }
+            }
+        }
+        failed(id);
+        Ok(())
+    }));
+    let result = (|| -> WinResult<()> {
+        let e = env.cast::<ICoreWebView2Environment10>()?;
+        let options = e.CreateCoreWebView2ControllerOptions()?;
+        if private() {
+            options.SetProfileName(windows::core::w!("ViewZeroPrivate"))?;
+            options.SetIsInPrivateModeEnabled(true)?;
+        }
+        e.CreateCoreWebView2ControllerWithOptions(Window(hwnd()), &options, &cb)
+    })();
+    if result.is_err() {
+        failed(id);
+    }
+}
+fn complete(env: Option<ICoreWebView2Environment>) {
+    STARTING.set(false);
+    ENV.with_borrow_mut(|e| *e = env.clone());
+    for id in PENDING.take() {
+        if let Some(ref e) = env {
+            unsafe { controller(e, id) }
+        } else {
+            failed(id);
+        }
+    }
+}
+pub fn restore() -> Vec<String> {
+    store::session()
+}
+pub fn create(id: u64) {
+    if let Some(e) = ENV.with_borrow(Clone::clone) {
+        unsafe { controller(&e, id) };
+        return;
+    }
+    PENDING.with_borrow_mut(|p| p.push(id));
+    warm();
+}
+fn warm() {
+    if ENV.with_borrow(|e| e.is_some()) || STARTING.replace(true) {
+        return;
+    }
+    lists::start(false);
+    let Some(dir) = std::env::var_os("LOCALAPPDATA") else {
+        complete(None);
+        return;
+    };
+    let path = std::path::PathBuf::from(dir)
+        .join("ViewZero")
+        .join("WebView2");
+    let cb = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(|_, e| {
+        complete(e);
+        Ok(())
+    }));
+    unsafe {
+        if CreateCoreWebView2EnvironmentWithOptions(
+            PCWSTR::null(),
+            PCWSTR(wide(&path.to_string_lossy()).as_ptr()),
+            None,
+            &cb,
+        )
+        .is_err()
+        {
+            complete(None);
+        }
+    }
+}
+
+#[path = "darkus.rs"]
+mod darkus;
+use darkus::*;
+const BAR: i32 = 86;
+const UNLOAD_AFTER: u64 = 30 * 60;
+const ADDRESS: u32 = 0x101016;
+const FIELD: u32 = 0x191821;
+#[derive(Clone, Copy)]
+enum Action {
+    Run(Command),
+    Go,
+    Protect,
+    Min,
+    Max,
+    Exit,
+    Menu,
+}
+#[derive(Default)]
+struct Screen {
+    url: String,
+    saved: bool,
+    clock: bool,
+    photo: bool,
+    shortcuts: bool,
+    duck: bool,
+    shield: Option<Rc<Shield>>,
+    labels: Vec<String>,
+    at: usize,
+    home: bool,
+    insecure: bool,
+    err: Option<&'static str>,
+    controller: Option<ICoreWebView2Controller>,
+    hover: Option<usize>,
+    hits: Vec<(RECT, Action)>,
+    wallpaper: Option<Wallpaper>,
+}
+impl Screen {
+    fn options(&mut self) {
+        self.clock = store::pref("clock");
+        self.photo = store::pref("wallpaper");
+        self.shortcuts = store::pref("shortcuts");
+        self.duck = store::pref("duck");
+        if !self.photo {
+            self.wallpaper = None;
+        }
+    }
+}
+fn dimensions() -> (i32, i32) {
+    let mut r = RECT::default();
+    unsafe {
+        GetClientRect(hwnd(), &mut r);
+    }
+    (
+        (r.right * 96 + 95) / SCALE.get(),
+        (r.bottom * 96 + 95) / SCALE.get(),
+    )
+}
+fn bounds(c: &ICoreWebView2Controller) {
+    unsafe {
+        let mut r = RECT::default();
+        GetClientRect(hwnd(), &mut r);
+        record::PAGE_TOP.store(
+            if site::full() { 0 } else { px(BAR) },
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let _ = c.SetBounds(Bounds {
+            left: 0,
+            top: if site::full() { 0 } else { px(BAR) },
+            right: r.right,
+            bottom: r.bottom.max(px(BAR)),
+        });
+    }
+}
+fn center(h: i32) -> i32 {
+    BAR + ((h - BAR) * 26 / 100).max(106)
+}
+fn address_box(w: i32) -> (i32, i32) {
+    let span = (w - 442).min(1050);
+    ((w - 442 - span) / 2 + 153, span)
+}
+fn layout() {
+    let (w, h) = dimensions();
+    if w < 1 || h < 1 {
+        return;
+    }
+    let (home, http, c) = SCREEN.with_borrow(|s| (s.home, s.insecure, s.controller.clone()));
+    let (x, width) = address_box(w);
+    let pad = if http { 99 } else { 36 };
+    unsafe {
+        MoveWindow(
+            EDIT.get(),
+            px(x + pad),
+            px(52),
+            px((width - pad - 92).max(30)),
+            px(21),
+            1,
+        );
+        MoveWindow(
+            SEARCH.get(),
+            px(w / 2 - 211),
+            px(center(h) - 11),
+            px(410),
+            px(23),
+            1,
+        );
+        ShowWindow(SEARCH.get(), if home { SW_SHOWNA } else { SW_HIDE });
+    }
+    if let Some(c) = c {
+        bounds(&c);
+    }
+    redraw();
+}
+fn redraw() {
+    unsafe {
+        InvalidateRect(hwnd(), null(), 0);
+    }
+}
+pub fn render(b: &Browser, update: bool) {
+    let t = b.current();
+    SCREEN.with_borrow_mut(|s| {
+        s.labels = b.tabs.iter().map(Tab::label).collect();
+        s.at = b.at;
+        s.controller = t.view.as_ref().map(|v| v.ctrl.clone());
+        s.shield = t.view.as_ref().map(|v| v.shield.clone());
+        s.url = t.url.clone();
+        s.options();
+        s.saved = !t.url.is_empty() && store::contains("bookmarks", &t.url);
+        s.err = t.error;
+        s.home = t.url.is_empty();
+        s.hover = None;
+        s.insecure = t.url.starts_with("http://");
+        if !s.home {
+            s.wallpaper = None;
+        }
+    });
+    if update {
+        unsafe {
+            SetWindowTextW(EDIT.get(), wide(&t.url).as_ptr());
+            SetWindowTextW(SEARCH.get(), wide("").as_ptr());
+        }
+    }
+    site::sync_full();
+    layout();
+}
+pub fn focus() {
+    unsafe {
+        SetFocus(EDIT.get());
+        SendMessageW(EDIT.get(), 0xb1, 0, -1);
+    }
+}
+pub fn quit() {
+    unsafe {
+        PostMessageW(hwnd(), WM_CLOSE, 0, 0);
+    }
+}
+pub fn invalid() {
+    unsafe {
+        MessageBoxW(
+            hwnd(),
+            wide("Enter a search or a web address without embedded credentials.").as_ptr(),
+            wide("ViewZero").as_ptr(),
+            MB_ICONINFORMATION,
+        );
+    }
+    focus();
+}
+fn submit(edit: HWND) {
+    let mut buf = [0u16; 8194];
+    let n = unsafe { GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32) };
+    if n > 0 {
+        unsafe {
+            SetFocus(hwnd());
+        }
+        dispatch(Event::Input(String::from_utf16_lossy(&buf[..n as usize])));
+    } else {
+        unsafe {
+            SetFocus(edit);
+        }
+    }
+}
+fn shortcut(key: u32) -> Option<Command> {
+    unsafe {
+        if GetKeyState(VK_CONTROL as i32) < 0 {
+            let shift = GetKeyState(16) < 0;
+            return match key {
+                83 if shift => Some(Utility(83)),
+                69 if shift => Some(Utility(69)),
+                46 if shift => Some(Utility(46)),
+                66 if shift => Some(Utility(66)),
+                74 if shift => None,
+                85 => Some(Utility(site::VIEW_SOURCE)),
+                68 | 72 | 74 | 80 | 187 | 189 | 48 | 188 => Some(Utility(key)),
+                78 => Some(WindowMode(shift)),
+                76 => Some(Focus),
+                84 => Some(if shift { Reopen } else { New }),
+                87 => Some(Close),
+                82 => Some(Reload),
+                9 => Some(if shift { Previous } else { Next }),
+                _ => None,
+            };
+        }
+        if GetKeyState(VK_MENU as i32) < 0 {
+            return match key {
+                37 => Some(Back),
+                39 => Some(Forward),
+                36 => Some(Home),
+                _ => None,
+            };
+        }
+        if key == 122 {
+            Some(Utility(122))
+        } else {
+            (key == 116).then_some(Reload)
+        }
+    }
+}
+unsafe fn act(a: Action) {
+    match a{
+        Action::Protect=>panel::open(panel::Page::Shield),
+        Action::Go=>submit(SEARCH.get()),
+        Action::Min=>{ShowWindow(hwnd(),SW_MINIMIZE);}
+        Action::Max=>{ShowWindow(hwnd(),if IsZoomed(hwnd())!=0{SW_RESTORE}else{SW_MAXIMIZE});}
+        Action::Exit=>quit(),
+        Action::Menu=>panel::open(panel::Page::Menu),
+        Action::Run(Release)=>if MessageBoxW(hwnd(),wide("Unload background pages? Their addresses stay in the tab bar. Unsaved forms and page history in those tabs will be lost.").as_ptr(),wide("Free memory").as_ptr(),MB_OKCANCEL|MB_ICONINFORMATION)==IDOK{command(Release)},
+        Action::Run(c)=>command(c)
+    }
+}
+unsafe extern "system" fn edit_proc(
+    win: HWND,
+    msg: u32,
+    wp: usize,
+    lp: isize,
+    _: usize,
+    _: usize,
+) -> isize {
+    let result = DefSubclassProc(win, msg, wp, lp);
+    if msg == WM_PAINT && GetWindowTextLengthW(win) == 0 {
+        let dc = GetDC(win);
+        let mut r = RECT::default();
+        GetClientRect(win, &mut r);
+        SetBkMode(dc, TRANSPARENT as i32);
+        let main = win == SEARCH.get();
+        text(
+            dc,
+            r,
+            if SCREEN.with_borrow(|s| s.duck) {
+                "Search DuckDuckGo or enter an address"
+            } else if main {
+                "Search Google or type a URL"
+            } else {
+                "Search Google or enter an address"
+            },
+            if main { 16 } else { 14 },
+            400,
+            0xa39eaf,
+            false,
+        );
+        ReleaseDC(win, dc);
+    }
+    if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
+        redraw();
+    }
+    result
+}
+unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -> isize {
+    match msg {
+        WM_NCCALCSIZE if wp != 0 => {
+            if IsZoomed(win) != 0 && !site::full() {
+                let r = &mut *(lp as *mut RECT);
+                let inset = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                r.left += inset;
+                r.right -= inset;
+                r.top += inset;
+                r.bottom -= inset;
+            }
+        }
+        WM_NCHITTEST if site::full() => return HTCLIENT as isize,
+        WM_NCHITTEST if !hwnd().is_null() => {
+            let mut pt = POINT {
+                x: lp as i16 as i32,
+                y: (lp >> 16) as i16 as i32,
+            };
+            ScreenToClient(win, &mut pt);
+            let (x, y) = (pt.x, pt.y);
+            let (w, h) = dimensions();
+            if IsZoomed(win) == 0 {
+                let l = x < px(5);
+                let r = x >= px(w - 5);
+                let t = y < px(4);
+                let b = y >= px(h - 5);
+                let hit = if t && l {
+                    HTTOPLEFT
+                } else if t && r {
+                    HTTOPRIGHT
+                } else if b && l {
+                    HTBOTTOMLEFT
+                } else if b && r {
+                    HTBOTTOMRIGHT
+                } else if l {
+                    HTLEFT
+                } else if r {
+                    HTRIGHT
+                } else if t {
+                    HTTOP
+                } else if b {
+                    HTBOTTOM
+                } else {
+                    0
+                };
+                if hit != 0 {
+                    return hit as isize;
+                }
+            }
+            if y < px(40) && SCREEN.with_borrow(|s| s.hit(x, y).is_none()) {
+                return HTCAPTION as isize;
+            }
+            return HTCLIENT as isize;
+        }
+        WM_GETMINMAXINFO => {
+            (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
+                x: px(795),
+                y: px(475),
+            };
+        }
+        WM_SIZE if !EDIT.get().is_null() => {
+            if let Some(c) = SCREEN.with_borrow(|s| {
+                s.err
+                    .is_none()
+                    .then(|| s.controller.clone())
+                    .flatten()
+            }) {
+                let _ = c.SetIsVisible(wp != SIZE_MINIMIZED as usize);
+            }
+            if wp != SIZE_MINIMIZED as usize {
+                layout();
+            }
+        }
+        WM_MOVE => {
+            if let Some(c) = SCREEN.with_borrow(|s| s.controller.clone()) {
+                let _ = c.NotifyParentWindowPositionChanged();
+            }
+        }
+        WM_ERASEBKGND => return 1,
+        WM_CTLCOLOREDIT => {
+            let dc = wp as HDC;
+            let color = rgb(if lp as HWND == EDIT.get() {
+                ADDRESS
+            } else {
+                FIELD
+            });
+            SetTextColor(dc, rgb(0xf8f6ff));
+            SetBkColor(dc, color);
+            SetDCBrushColor(dc, color);
+            return GetStockObject(DC_BRUSH) as isize;
+        }
+        WM_PAINT if !hwnd().is_null() => paint(),
+        WM_COMMAND
+            if wp >> 16 == 0x300
+                && lp as HWND == GetFocus()
+                && !STARTING.get()
+                && ENV.with_borrow(|e| e.is_none()) =>
+        {
+            if GetWindowTextLengthW(lp as HWND) > 0 && store::pref("warm") {
+                warm();
+            }
+        }
+        WM_TIMER if wp == 1 => {
+            lists::start(false);
+        }
+        WM_TIMER if wp == 2 => {
+            actions::metrics();
+            if store::pref("unload") && !actions::busy() {
+                dispatch(Event::Sweep(std::time::Duration::from_secs(UNLOAD_AFTER)));
+            }
+        }
+        WM_TIMER if wp == site::NOTICE_TIMER => site::end_notice(),
+        WM_COPYDATA => return site::receive(lp),
+        site::PROMPT => site::prompts(),
+        site::UPGRADE => site::upgrades(),
+        site::SCREEN_MODE => site::sync_full(),
+        site::ENGINE_LOST => {
+            ENV.take();
+        }
+        WM_TIMER if wp == 3 => {
+            KillTimer(win, 3);
+            quit();
+        }
+        m if m == WM_APP + 2 => actions::process(),
+        m if m == WM_APP + 3 => match wp {
+            1 => actions::alert("Browsing data cleared."),
+            2 => site::tell("Screenshot saved in Pictures\\ViewZero"),
+            _ => actions::alert("The operation could not be completed."),
+        },
+        record::DONE => record::finished(wp),
+        m if m == WM_APP + 4 => actions::trim(),
+        m if m == WM_APP + 5 => panel::tool(wp as u32),
+        WM_APP => {
+            for e in POSTED.take() {
+                dispatch(e)
+            }
+        }
+        WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP => {
+            let x = lp as i16 as i32;
+            let y = (lp >> 16) as i16 as i32;
+            let (idx, action) = SCREEN.with_borrow(|s| {
+                let i = s.hit(x, y);
+                (i, i.map(|i| s.hits[i].1))
+            });
+            if msg == WM_MOUSEMOVE {
+                if SCREEN.with_borrow_mut(|s| {
+                    let changed = s.hover != idx;
+                    s.hover = idx;
+                    changed
+                }) {
+                    let mut tr = TRACKMOUSEEVENT {
+                        cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                        dwFlags: TME_LEAVE,
+                        hwndTrack: win,
+                        dwHoverTime: 0,
+                    };
+                    TrackMouseEvent(&mut tr);
+                    redraw();
+                }
+                if idx.is_some() {
+                    SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                }
+            } else if msg == WM_MBUTTONUP {
+                if let Some(Action::Run(Select(i) | CloseAt(i))) = action {
+                    command(CloseAt(i))
+                }
+            } else if let Some(a) = action {
+                act(a)
+            } else if y > px(40) && y < px(BAR) {
+                focus();
+            } else if SCREEN.with_borrow(|s| s.home)
+                && (y - px(center(dimensions().1))).abs() < px(28)
+            {
+                SetFocus(SEARCH.get());
+            }
+        }
+        0x02a3 => {
+            SCREEN.with_borrow_mut(|s| s.hover = None);
+            redraw();
+        }
+        WM_CLOSE => {
+            if !actions::busy() || actions::ask("A download is active. Close the window anyway?") {
+                record::finish_now();
+                store::save_session(session());
+                shutdown();
+                DestroyWindow(win);
+            }
+        }
+        WM_DESTROY => PostQuitMessage(0),
+        _ => return DefWindowProcW(win, msg, wp, lp),
+    }
+    0
+}
+pub fn run() {
+    unsafe {
+        if site::hand_over() {
+            return;
+        }
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        SCALE.set(GetDpiForSystem() as i32);
+        if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+            return;
+        }
+        let mut token = 0;
+        gp::GdiplusStartup(
+            &mut token,
+            &gp::GdiplusStartupInput {
+                GdiplusVersion: 1,
+                ..Default::default()
+            },
+            null_mut(),
+        );
+        let module = GetModuleHandleW(null());
+        let name = wide("ViewZero");
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: module,
+            lpszClassName: name.as_ptr(),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            hIcon: LoadIconW(module, 1usize as *const u16),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        let title = wide(if private() {
+            "ViewZero • Private"
+        } else {
+            "ViewZero"
+        });
+        let win = CreateWindowExW(
+            0,
+            name.as_ptr(),
+            title.as_ptr(),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            px(1140),
+            px(760),
+            null_mut(),
+            null_mut(),
+            module,
+            null(),
+        );
+        if win.is_null() {
+            return;
+        }
+        HWND_MAIN.set(win);
+        SetWindowPos(
+            win,
+            null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        for (attr, val) in [(20, 1u32), (33, 2), (34, rgb(0x393346))] {
+            DwmSetWindowAttribute(win, attr, (&val as *const u32).cast(), 4);
+        }
+        let mut fonts = vec![];
+        for (is_search, size) in [(false, 14), (true, 16)] {
+            let edit = CreateWindowExW(
+                0,
+                wide("EDIT").as_ptr(),
+                null(),
+                WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32,
+                0,
+                0,
+                10,
+                10,
+                win,
+                null_mut(),
+                module,
+                null(),
+            );
+            if is_search {
+                SEARCH.set(edit)
+            } else {
+                EDIT.set(edit)
+            }
+            let f = font(size, 400);
+            SendMessageW(edit, WM_SETFONT, f as usize, 1);
+            SetWindowSubclass(edit, Some(edit_proc), 1, 0);
+            fonts.push(f);
+        }
+        panel::init();
+        if !private() {
+            SetTimer(win, 1, 3600000, None);
+        }
+        if private() && std::env::args_os().any(|s| s == "--15min") {
+            SetTimer(win, 3, 900000, None);
+        }
+        SetTimer(win, 2, 5000, None);
+        dispatch(Event::Start);
+        ShowWindow(win, SW_SHOW);
+        if SCREEN.with_borrow(|s| s.home) {
+            SetFocus(SEARCH.get());
+        }
+        actions::metrics();
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
+                let edit = msg.hwnd == EDIT.get() || msg.hwnd == SEARCH.get();
+                if edit && msg.wParam == 13 {
+                    submit(msg.hwnd);
+                    continue;
+                }
+                if edit && msg.wParam == 65 && GetKeyState(17) < 0 {
+                    SendMessageW(msg.hwnd, 0xb1, 0, -1);
+                    continue;
+                }
+                if let Some(c) = shortcut(msg.wParam as u32) {
+                    command(c);
+                    continue;
+                }
+            }
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        shutdown();
+        site::shutdown();
+        POSTED.take();
+        SCREEN.take();
+        ENV.take();
+        for f in fonts {
+            DeleteObject(f);
+        }
+        gp::GdiplusShutdown(token);
+        CoUninitialize();
+    }
+}

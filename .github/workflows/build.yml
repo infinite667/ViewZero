@@ -1,0 +1,48 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --release --locked
+      - run: cargo test --release --locked private_and_filtering -- --ignored
+      - run: ./packaging/windows.ps1
+        shell: powershell
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: "dist/*" }
+  linux:
+    # Built on the oldest supported system, so newer ones can run it too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly xvfb xdotool openbox imagemagick ffmpeg
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - run: node packaging/deb.mjs
+      - run: sudo apt-get install -y ./dist/*.deb
+      - run: xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session sh packaging/check-linux.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux-check, path: check }
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: "dist/*.deb" }
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: sh packaging/mac.sh
+      - run: sh packaging/check-mac.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: mac-check, path: check }
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: "dist/*.zip" }

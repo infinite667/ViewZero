@@ -1,0 +1,423 @@
+use super::*;
+use std::time::Instant;
+use windows_sys::Win32::UI::{Controls::Dialogs::*, Shell::SHCreateStreamOnFileEx};
+
+pub fn alert(s: &str) {
+    unsafe {
+        MessageBoxW(
+            hwnd(),
+            wide(s).as_ptr(),
+            wide("ViewZero").as_ptr(),
+            MB_ICONINFORMATION,
+        );
+    }
+}
+pub fn ask(s: &str) -> bool {
+    unsafe {
+        MessageBoxW(
+            hwnd(),
+            wide(s).as_ptr(),
+            wide("ViewZero").as_ptr(),
+            MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2,
+        ) == IDYES
+    }
+}
+pub fn active() -> Option<ICoreWebView2Controller> {
+    SCREEN.with_borrow(|s| s.controller.clone())
+}
+pub fn page() -> Option<ICoreWebView2> {
+    unsafe { active()?.CoreWebView2().ok() }
+}
+pub fn address() -> String {
+    SCREEN.with_borrow(|s| s.url.clone())
+}
+pub fn zoom(change: i32) -> i32 {
+    let mut z = 1.;
+    if let Some(c) = active() {
+        unsafe {
+            let _ = c.ZoomFactor(&mut z);
+            if change != 0 {
+                z = if change == 1000 {
+                    1.
+                } else {
+                    (z + change as f64 / 100.).clamp(0.3, 4.)
+                };
+                let _ = c.SetZoomFactor(z);
+            }
+        }
+    }
+    (z * 100.).round() as i32
+}
+pub fn print() {
+    let ok = page().is_some_and(|p| unsafe {
+        p.cast::<ICoreWebView2_16>()
+            .and_then(|web| web.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER))
+            .is_ok()
+    });
+    if !ok {
+        alert("Open a web page before printing.")
+    }
+}
+pub fn clear_web() {
+    let Some(p) = page() else {
+        alert("Open a web page first to access the active WebView2 profile.");
+        return;
+    };
+    if !ask("Clear cookies, site storage, cache, history, download records and saved tabs for this profile? This turns off tab restore and signs you out of sites in this profile."){return}
+    unsafe {
+        let result = (|| -> WinResult<()> {
+            let profile = p
+                .cast::<ICoreWebView2_13>()?
+                .Profile()?
+                .cast::<ICoreWebView2Profile2>()?;
+            let mask = COREWEBVIEW2_BROWSING_DATA_KINDS(
+                COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0
+                    | COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0
+                    | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0
+                    | COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY.0,
+            );
+            profile.ClearBrowsingData(
+                mask,
+                &ClearBrowsingDataCompletedHandler::create(Box::new(|result| {
+                    if result.is_ok() {
+                        store::clear("history");
+                        store::clear("downloads");
+                        store::clear("session");
+                        store::set_restore_off();
+                    }
+                    PostMessageW(hwnd(), WM_APP + 3, if result.is_ok() { 1 } else { 0 }, 0);
+                    Ok(())
+                })),
+            )
+        })();
+        if result.is_err() {
+            alert("Could not start clearing this profile.")
+        }
+    }
+}
+// Screenshots go to Pictures\ViewZero and recordings to Videos\ViewZero. Windows reports where
+// this person keeps those folders, so a moved or synced folder works too.
+pub fn media_file(video: bool) -> Option<std::path::PathBuf> {
+    use windows_sys::Win32::{
+        System::{Com::CoTaskMemFree, SystemInformation::GetLocalTime},
+        UI::Shell::{FOLDERID_Pictures, FOLDERID_Videos, SHGetKnownFolderPath},
+    };
+    let id = if video { FOLDERID_Videos } else { FOLDERID_Pictures };
+    let (folder, stamp) = unsafe {
+        let mut p = null_mut();
+        // 0x8000: create the folder if this account has none yet.
+        let found = SHGetKnownFolderPath(&id, 0x8000, null_mut(), &mut p) >= 0;
+        let folder = found.then(|| PWSTR(p).to_string().ok()).flatten();
+        CoTaskMemFree(p.cast());
+        let mut t = std::mem::zeroed();
+        GetLocalTime(&mut t);
+        (
+            std::path::PathBuf::from(folder?).join("ViewZero"),
+            format!(
+                "{}-{:02}-{:02} {:02}-{:02}-{:02}",
+                t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+            ),
+        )
+    };
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(crate::rules::unique(folder, &stamp, if video { "mp4" } else { "png" }))
+}
+unsafe fn save_as(name: &str, png: bool) -> Option<String> {
+    #[cfg(test)]
+    if !png {
+        return Some(test_download().to_string_lossy().into_owned());
+    }
+    let mut path = wide(name);
+    path.resize(32768, 0);
+    let filter = wide(if png {
+        "PNG image\0*.png\0"
+    } else {
+        "All files\0*.*\0"
+    });
+    let ext = wide("png");
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd(),
+        lpstrFile: path.as_mut_ptr(),
+        nMaxFile: path.len() as u32,
+        lpstrFilter: filter.as_ptr(),
+        lpstrDefExt: if png { ext.as_ptr() } else { null() },
+        Flags: OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
+        ..Default::default()
+    };
+    if GetSaveFileNameW(&mut dialog) == 0 {
+        return None;
+    }
+    let s = String::from_utf16(&path[..path.iter().position(|b| *b == 0)?]).ok()?;
+    Some(s)
+}
+#[cfg(test)]
+pub fn test_download() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("viewzero-download-test-{}.txt", std::process::id()))
+}
+pub unsafe fn capture(web: &ICoreWebView2, path: &str) -> WinResult<()> {
+    let mut stream = null_mut();
+    windows::core::HRESULT(SHCreateStreamOnFileEx(
+        wide(path).as_ptr(),
+        0x1011,
+        0,
+        1,
+        null_mut(),
+        &mut stream,
+    ))
+    .ok()?;
+    let s = IStream::from_raw(stream);
+    let keep = s.clone();
+    web.CapturePreview(
+        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+        &s,
+        &CapturePreviewCompletedHandler::create(Box::new(move |ok| {
+            drop(keep);
+            PostMessageW(hwnd(), WM_APP + 3, if ok.is_ok() { 2 } else { 0 }, 0);
+            Ok(())
+        })),
+    )
+}
+pub fn screenshot() {
+    let Some(web) = page() else {
+        alert("Open a page to take a screenshot.");
+        return;
+    };
+    unsafe {
+        let Some(path) = media_file(false) else {
+            alert("Could not create the ViewZero folder in Pictures.");
+            return;
+        };
+        if capture(&web, &path.to_string_lossy()).is_err() {
+            alert("Could not save the screenshot.")
+        }
+    }
+}
+struct Transfer {
+    op: ICoreWebView2DownloadOperation,
+    at: Instant,
+    bytes: i64,
+    rate: f64,
+}
+pub struct Progress {
+    pub index: usize,
+    pub file: String,
+    pub detail: String,
+    pub percent: i32,
+    pub resume: bool,
+}
+thread_local! {
+    static JOBS:RefCell<Vec<Transfer>>=const{RefCell::new(vec![])};
+    static SAVE:RefCell<Vec<(ICoreWebView2DownloadStartingEventArgs,ICoreWebView2Deferral)>>=const{RefCell::new(vec![])};
+}
+pub unsafe fn install(w: &ICoreWebView2_18) -> WinResult<()> {
+    let mut token = 0;
+    w.add_DownloadStarting(
+        &DownloadStartingEventHandler::create(Box::new(|_, args| {
+            if let Some(a) = args {
+                let def = a.GetDeferral()?;
+                SAVE.with_borrow_mut(|q| q.push((a, def)));
+                PostMessageW(hwnd(), WM_APP + 2, 0, 0);
+            }
+            Ok(())
+        })),
+        &mut token,
+    )
+}
+unsafe fn path(op: &ICoreWebView2DownloadOperation) -> String {
+    let mut p = PWSTR::null();
+    let _ = op.ResultFilePath(&mut p);
+    take_pwstr(p)
+}
+unsafe fn start(a: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<bool> {
+    let op = a.DownloadOperation()?;
+    if private() || store::pref("confirm") {
+        let mut p = PWSTR::null();
+        a.ResultFilePath(&mut p)?;
+        let proposed = take_pwstr(p);
+        let name = std::path::Path::new(&proposed)
+            .file_name()
+            .and_then(|p| p.to_str())
+            .unwrap_or("download");
+        let Some(dest) = save_as(name, false) else {
+            return Ok(false);
+        };
+        a.SetResultFilePath(PCWSTR(wide(&dest).as_ptr()))?;
+    }
+    let mut token = 0;
+    op.add_StateChanged(
+        &StateChangedEventHandler::create(Box::new(|sender, _| {
+            if let Some(job) = sender {
+                let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                job.State(&mut state)?;
+                if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                    store::record("downloads", &path(&job));
+                }
+                PostMessageW(hwnd(), WM_APP + 4, 0, 0);
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    JOBS.with_borrow_mut(|q| {
+        q.push(Transfer {
+            op,
+            at: Instant::now(),
+            bytes: 0,
+            rate: 0.,
+        })
+    });
+    Ok(true)
+}
+pub unsafe fn process() {
+    for (a, d) in SAVE.take() {
+        if !start(&a).unwrap_or(false) {
+            let _ = a.SetCancel(true);
+        }
+        let _ = d.Complete();
+    }
+    redraw();
+}
+pub fn trim() {
+    JOBS.with_borrow_mut(|q| {
+        q.retain(|j| unsafe {
+            let mut s = COREWEBVIEW2_DOWNLOAD_STATE::default();
+            let mut resume = windows::core::BOOL::default();
+            let _ = j.op.CanResume(&mut resume);
+            j.op.State(&mut s).is_ok()
+                && (s == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS || resume.as_bool())
+        })
+    });
+    redraw()
+}
+pub fn progress() -> Vec<Progress> {
+    JOBS.with_borrow_mut(|q| {
+        q.iter_mut()
+            .enumerate()
+            .map(|(index, j)| unsafe {
+                let op = &j.op;
+                let (mut done, mut total) = (0i64, 0i64);
+                let _ = op.BytesReceived(&mut done);
+                let _ = op.TotalBytesToReceive(&mut total);
+                let mut resume = windows::core::BOOL::default();
+                let _ = op.CanResume(&mut resume);
+                let elapsed = j.at.elapsed().as_secs_f64();
+                if elapsed > 0.45 {
+                    j.rate = (done - j.bytes).max(0) as f64 / elapsed;
+                    j.bytes = done;
+                    j.at = Instant::now();
+                }
+                let percent = if total > 0 {
+                    (100. * done as f64 / total as f64).clamp(0., 100.) as i32
+                } else {
+                    0
+                };
+                let eta = if j.rate > 0. && total > done {
+                    format!("  ·  {:.0} s left", (total - done) as f64 / j.rate)
+                } else {
+                    String::new()
+                };
+                let detail = if resume.as_bool() {
+                    "Paused".into()
+                } else {
+                    format!(
+                        "{}%  ·  {:.1} MB  ·  {:.2} MB/s{}",
+                        percent,
+                        done as f64 / 1e6,
+                        j.rate / 1e6,
+                        eta
+                    )
+                };
+                let file = path(op)
+                    .rsplit('\\')
+                    .next()
+                    .unwrap_or("Download")
+                    .to_owned();
+                Progress {
+                    index,
+                    file,
+                    detail,
+                    percent,
+                    resume: resume.as_bool(),
+                }
+            })
+            .collect()
+    })
+}
+pub fn control(i: usize, cancel: bool) {
+    if let Some(op) = JOBS.with_borrow(|q| q.get(i).map(|j| j.op.clone())) {
+        unsafe {
+            let mut can = windows::core::BOOL::default();
+            let _ = op.CanResume(&mut can);
+            let _ = if cancel {
+                op.Cancel()
+            } else if can.as_bool() {
+                op.Resume()
+            } else {
+                op.Pause()
+            };
+        }
+    }
+}
+pub fn busy() -> bool {
+    JOBS.with_borrow(|q| !q.is_empty())
+}
+thread_local! {
+    pub static MEMORY:Cell<usize>=const{Cell::new(0)};
+    static MINUTE:Cell<u16>=const{Cell::new(90)};
+}
+pub fn time() -> SYSTEMTIME {
+    let mut t = SYSTEMTIME::default();
+    unsafe {
+        windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut t);
+    }
+    t
+}
+pub unsafe fn metrics() {
+    use windows_sys::Win32::System::{ProcessStatus::*, Threading::*};
+    unsafe fn memory(h: HANDLE) -> usize {
+        let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+        K32GetProcessMemoryInfo(
+            h,
+            (&mut m as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+            std::mem::size_of_val(&m) as u32,
+        );
+        m.PrivateUsage
+    }
+    if IsIconic(hwnd()) != 0 {
+        return;
+    }
+    let mut total = memory(GetCurrentProcess());
+    if let Some(env) = ENV.with_borrow(Clone::clone) {
+        if let Ok(info) = env
+            .cast::<ICoreWebView2Environment8>()
+            .and_then(|e| e.GetProcessInfos())
+        {
+            let mut n = 0;
+            let _ = info.Count(&mut n);
+            for i in 0..n {
+                let mut pid = 0;
+                if info
+                    .GetValueAtIndex(i)
+                    .and_then(|p| p.ProcessId(&mut pid))
+                    .is_ok()
+                {
+                    let handle = OpenProcess(
+                        PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
+                        0,
+                        pid as u32,
+                    );
+                    if !handle.is_null() {
+                        total += memory(handle);
+                        CloseHandle(handle);
+                    }
+                }
+            }
+        }
+    }
+    let mb = total.div_ceil(1048576);
+    let minute = time().wMinute;
+    if MEMORY.replace(mb) != mb || MINUTE.replace(minute) != minute {
+        redraw();
+    }
+}

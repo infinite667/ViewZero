@@ -1,0 +1,283 @@
+// Use Windows' SQLite for atomic updates and safe sharing across browser windows.
+use super::*;
+use std::{
+    ffi::{c_char, c_void, CStr, CString},
+    path::PathBuf,
+};
+type Ptr = *mut c_void;
+type Callback = unsafe extern "C" fn(Ptr, i32, *mut *mut c_char, *mut *mut c_char) -> i32;
+#[link(name = "winsqlite3")]
+extern "C" {
+    fn sqlite3_open(name: *const c_char, db: *mut Ptr) -> i32;
+    fn sqlite3_exec(db: Ptr, sql: *const c_char, cb: Option<Callback>, ctx: Ptr, err: Ptr) -> i32;
+    fn sqlite3_close(db: Ptr) -> i32;
+    fn sqlite3_open_v2(name: *const c_char, db: *mut Ptr, flags: i32, vfs: *const c_char) -> i32;
+}
+pub fn folder() -> PathBuf {
+    let p = PathBuf::from(
+        std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| std::env::temp_dir().into_os_string()),
+    )
+    .join("ViewZero");
+    let _ = std::fs::create_dir_all(&p);
+    p
+}
+type Rows = Vec<Vec<String>>;
+unsafe extern "C" fn row(ctx: Ptr, n: i32, values: *mut *mut c_char, _: *mut *mut c_char) -> i32 {
+    let mut r = vec![];
+    for i in 0..n {
+        let v = *values.add(i as usize);
+        r.push(if v.is_null() {
+            String::new()
+        } else {
+            CStr::from_ptr(v).to_string_lossy().into_owned()
+        });
+    }
+    (*(ctx as *mut Rows)).push(r);
+    0
+}
+struct Db(Ptr);
+impl Drop for Db {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                sqlite3_close(self.0);
+            }
+        }
+    }
+}
+impl Db {
+    fn open() -> Self {
+        let path = if private() || cfg!(test) {
+            ":memory:".into()
+        } else {
+            folder().join("browser.db").to_string_lossy().into_owned()
+        };
+        let mut p = null_mut();
+        if unsafe { sqlite3_open(CString::new(path).unwrap().as_ptr(), &mut p) } != 0 {
+            if !p.is_null() {
+                unsafe {
+                    sqlite3_close(p);
+                }
+            }
+            return Self(null_mut());
+        }
+        let db = Self(p);
+        db.run("PRAGMA busy_timeout=350; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;
+        CREATE TABLE IF NOT EXISTS library (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, value TEXT NOT NULL, added INTEGER DEFAULT (strftime('%s','now')), UNIQUE(kind,value));
+        CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);");
+        if private() && !cfg!(test) {
+            db.inherit(&folder().join("browser.db"));
+        }
+        db
+    }
+    // Private windows start from the saved settings. The file is opened read-only and
+    // changes made in the private window stay in memory.
+    fn inherit(&self, file: &std::path::Path) {
+        const READONLY: i32 = 1;
+        let Ok(name) = CString::new(file.to_string_lossy().as_bytes()) else {
+            return;
+        };
+        let mut p = null_mut();
+        let ok = unsafe { sqlite3_open_v2(name.as_ptr(), &mut p, READONLY, null()) } == 0;
+        let saved = Self(p);
+        if ok {
+            saved.run("PRAGMA busy_timeout=350;");
+            for r in saved.run("SELECT name,enabled FROM preferences") {
+                if let Ok(value) = r[1].parse::<i64>() {
+                    self.run(&format!(
+                        "INSERT OR REPLACE INTO preferences VALUES({},{value})",
+                        quote(&r[0])
+                    ));
+                }
+            }
+        }
+    }
+    fn run(&self, sql: &str) -> Rows {
+        let mut rows: Rows = vec![];
+        if !self.0.is_null() {
+            if let Ok(query) = CString::new(sql) {
+                unsafe {
+                    sqlite3_exec(
+                        self.0,
+                        query.as_ptr(),
+                        Some(row),
+                        (&mut rows as *mut Rows).cast(),
+                        null_mut(),
+                    );
+                }
+            }
+        }
+        rows
+    }
+}
+thread_local! {static DB:Db=Db::open();}
+fn query(sql: &str) -> Rows {
+    DB.with(|db| db.run(sql))
+}
+fn quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
+}
+pub fn pref(name: &str) -> bool {
+    query(&format!(
+        "SELECT enabled FROM preferences WHERE name={}",
+        quote(name)
+    ))
+    .first()
+    .map_or(
+        matches!(
+            name,
+            "warm"
+                | "clock"
+                | "updates"
+                | "cosmetic"
+                | "sleep"
+                | "history"
+                | "shortcuts"
+                | "wallpaper"
+                | "confirm"
+                | "ask"
+                | "secure"
+                | "unload"
+        ),
+        |r| r[0] == "1",
+    )
+}
+pub fn flip(name: &str) {
+    query(&format!(
+        "INSERT OR REPLACE INTO preferences VALUES({},{})",
+        quote(name),
+        (!pref(name)) as i32
+    ));
+}
+pub fn record(kind: &str, s: &str) {
+    if private()
+        || s.is_empty()
+        || s.len() > 8192
+        || (kind == "history" && (!pref("history") || !allowed(s)))
+    {
+        return;
+    }
+    let k = quote(kind);
+    let cap = if kind == "history" { 3000 } else { 1000 };
+    query(&format!("INSERT OR REPLACE INTO library(kind,value) VALUES({k},{}); DELETE FROM library WHERE kind={k} AND id<=(SELECT id FROM library WHERE kind={k} ORDER BY id DESC LIMIT 1 OFFSET {cap});",quote(s)));
+}
+pub fn rows(kind: &str) -> Rows {
+    if private() {
+        return vec![];
+    }
+    query(&format!("SELECT id,value,datetime(added,'unixepoch','localtime') FROM library WHERE kind={} ORDER BY id DESC",quote(kind)))
+}
+pub fn contains(kind: &str, url: &str) -> bool {
+    !query(&format!(
+        "SELECT id FROM library WHERE kind={} AND value={}",
+        quote(kind),
+        quote(url)
+    ))
+    .is_empty()
+}
+pub fn bookmark(url: &str) {
+    if !allowed(url) || private() {
+        return;
+    }
+    if contains("bookmarks", url) {
+        query(&format!(
+            "DELETE FROM library WHERE kind='bookmarks' AND value={}",
+            quote(url)
+        ));
+    } else {
+        record("bookmarks", url)
+    }
+}
+pub fn remove(id: i64) {
+    query(&format!("DELETE FROM library WHERE id={id}"));
+}
+pub fn clear(kind: &str) {
+    query(&format!(
+        "DELETE FROM library WHERE kind={}; PRAGMA wal_checkpoint(TRUNCATE);",
+        quote(kind)
+    ));
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn private_windows_inherit_settings() {
+        let file = std::env::temp_dir().join(format!("vz-prefs-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&file);
+        let schema = "CREATE TABLE preferences (name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);";
+        let open = |name: &str| {
+            let mut p = null_mut();
+            let name = CString::new(name).unwrap();
+            assert_eq!(unsafe { sqlite3_open(name.as_ptr(), &mut p) }, 0);
+            Db(p)
+        };
+        let saved = open(&file.to_string_lossy());
+        saved.run(schema);
+        saved.run("INSERT INTO preferences VALUES('duck',1),('palette',7);");
+        let memory = open(":memory:");
+        memory.run(schema);
+        memory.inherit(&file);
+        memory.run("UPDATE preferences SET enabled=0 WHERE name='duck'");
+        let query = "SELECT enabled FROM preferences ORDER BY name";
+        assert_eq!(memory.run(query), [["0"], ["7"]]);
+        assert_eq!(saved.run(query), [["1"], ["7"]]);
+        drop((saved, memory));
+        std::fs::remove_file(file).unwrap();
+    }
+    #[test]
+    fn items() {
+        let url = "https://example.org/o'hara";
+        record("history", url);
+        record("history", url);
+        assert_eq!(rows("history").len(), 1);
+        bookmark(url);
+        clear("history");
+        assert!(contains("bookmarks", url));
+        bookmark(url);
+        assert!(!contains("bookmarks", url));
+        flip("history");
+        record("history", url);
+        assert!(rows("history").is_empty());
+        flip("history");
+    }
+}
+pub fn theme() -> usize {
+    query("SELECT enabled FROM preferences WHERE name='palette'")
+        .first()
+        .and_then(|v| v[0].parse().ok())
+        .unwrap_or(0)
+        .min(11)
+}
+pub fn set_theme(i: usize) {
+    query(&format!(
+        "INSERT OR REPLACE INTO preferences VALUES('palette',{})",
+        i.min(11)
+    ));
+}
+pub fn set_restore_off() {
+    query("INSERT OR REPLACE INTO preferences VALUES('restore',0)");
+}
+pub fn save_session(urls: Vec<String>) {
+    if private() || !pref("restore") {
+        return;
+    }
+    let mut sql = String::from("BEGIN IMMEDIATE; DELETE FROM library WHERE kind='session';");
+    for url in urls.into_iter().take(60).rev().filter(|u| allowed(u)) {
+        sql.push_str(&format!(
+            "INSERT OR REPLACE INTO library(kind,value) VALUES('session',{});",
+            quote(&url)
+        ));
+    }
+    sql.push_str("COMMIT;");
+    query(&sql);
+}
+pub fn session() -> Vec<String> {
+    if private() || !pref("restore") || std::env::args_os().len() > 1 {
+        return vec![];
+    }
+    rows("session")
+        .into_iter()
+        .map(|r| r[1].clone())
+        .filter(|u| allowed(u))
+        .collect()
+}

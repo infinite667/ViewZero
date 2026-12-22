@@ -1,0 +1,9 @@
+# Static C runtime: the browser must start on a clean PC without extra downloads.
+# DEPENDENTLOADFLAG 0x800: load system DLLs from System32 only, never from the app's folder.
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "control-flow-guard",
+    "-C", "link-arg=/DEPENDENTLOADFLAG:0x800",
+
+]

@@ -1,0 +1,61 @@
+# ViewZero 0.4 · Darkus
+
+ViewZero is a lightweight Windows x64 browser prototype. It uses native Rust, Win32 and GDI+ controls with Microsoft's WebView2 engine. The Windows setup installs for the current user. The optional shortcuts and uninstaller leave the browser profile in place. Microsoft Evergreen WebView2 is a separate, shared dependency. If it is missing, setup downloads Microsoft's bootstrapper, checks that Microsoft signed it, and runs it.
+
+## Windows controls
+
+| Action | Shortcut |
+| --- | --- |
+| Address or Google search | Ctrl+L |
+| New tab, close tab, next tab | Ctrl+T, Ctrl+W, Ctrl+Tab |
+| Reopen a closed tab | Ctrl+Shift+T |
+| Full screen | F11 |
+| Screenshot, start or stop recording | Ctrl+Shift+S, Ctrl+Shift+E |
+| Page source, console, developer tools | Ctrl+U, Ctrl+Shift+J, F12 |
+| New window or private window | Ctrl+N, Ctrl+Shift+N |
+| Download manager | Ctrl+J |
+| History | Ctrl+H |
+| Toggle a bookmark, open bookmarks | Ctrl+D, Ctrl+Shift+B |
+| Screenshot of the visible web page | Ctrl+Shift+S |
+| Print or find within a focused web page | Ctrl+P, Ctrl+F |
+| Zoom in, out, reset | Ctrl+plus, Ctrl+minus, Ctrl+0 |
+| Settings | Ctrl+comma |
+| Clear active profile data | Ctrl+Shift+Delete |
+
+Open the shield beside the address bar to see blocked requests grouped by hostname and resource type. Click On to pause filtering for that hostname across this window and reload. Click Off to resume. Select Shields in Settings to see the list versions or update them. The filter list status and per-page count describe ViewZero's filtering. WebView2 may block additional resources independently.
+
+Type while the History, Bookmarks or Downloads panel is open to filter entries. Press Backspace to revise the query and Escape to close the panel. The × next to an entry removes the record only. The Downloads folder button opens the Windows Downloads folder. Files saved elsewhere remain at their chosen paths.
+
+## Performance and privacy
+
+- The home screen uses the built-in mountain image or a solid background. Typing starts the web engine locally by default. You can disable this in Performance. A plain domain uses HTTPS. Explicit HTTP is supported with a warning.
+- The memory indicator samples private committed memory in the app and accessible WebView2 processes. Shared engine processes may include other windows. Inactive tabs request suspension. Unloading background tabs releases their views and loses unsaved page state.
+- Tab restore is optional. It saves up to 60 distinct addresses from the last normal window closed. Only the first is loaded immediately. Clearing profile data turns off restore and clears the saved list. Browser data lives under `%LOCALAPPDATA%\ViewZero`. The local history database contains unencrypted addresses. It is not a secure vault.
+- Tabs unused for 30 minutes unload, unless they play audio or hold typed text in the main page. Text typed inside an embedded frame is not detected.
+- HTTP addresses are tried over HTTPS first. ViewZero asks before opening a site without encryption. Local addresses are exempt.
+- Sites can ask for the camera, microphone, location and clipboard. An answer lasts until the window closes. All other permissions are blocked.
+- Popups that follow a click open in a tab and keep their link to the page that opened them. Other popups are blocked.
+- Screenshots are saved as PNG in `Pictures\ViewZero`. Recordings are saved as MP4 in `Videos\ViewZero` with the sound of the pages, but not the microphone. Only the page area is recorded.
+- ViewZero shows its own page when a site cannot be opened.
+- Private windows start with your saved settings. Changes made in them are not saved.
+- Private windows use WebView2 InPrivate and an in-memory app database. Private windows may share the same private session. Closing all private windows ends that session. Saved files and screenshots remain on disk. A timed private window requests closure after 15 minutes and may prompt if a transfer is still active.
+- EasyList and EasyPrivacy are compiled into the Windows browser. With updates enabled, normal windows check on web engine startup and hourly for a missing or four-day-old cache. Updates use HTTPS with no cookies, no redirects, bounded sizes and timeouts. An unsuccessful validation keeps the previous filters. Private windows read the local lists without checking for updates. The design runs no background service.
+- Cosmetic filtering applies a bounded set of matching CSS selectors after DOM load. Downloaded scriptlets are never executed. Ads served by the same site as the content and dynamic page changes may still appear. This browser does not reproduce all Brave Shields features. Use a maintained production browser for sensitive activity until this prototype has had further testing and review.
+
+## Building and checking
+
+Install stable Rust for x86_64-pc-windows-msvc with the Windows SDK and C++ build tools. Use `cargo build --release --locked` for the application and `cargo test --release --locked` for the offline unit suite. The full Windows suite uses `cargo test --release --locked -- --include-ignored --test-threads=1`. It opens a short-lived test window, saves test files under the temporary directory, renders panel previews into target, and checks both live filter URLs. The tests use a separate profile.
+
+For setup, run `packaging\windows.ps1` from PowerShell. The script builds the app, the uninstaller and the setup in `setup`, fails if the setup passes 15 MB or the home screen gets slow or heavy, and generates checksums. Setup accepts `--silent`, `--no-desktop`, `--no-menu` and `--skip-webview2`. The uninstaller accepts `--silent` and `--delete-data`. `packaging\viewzero.nsi` is the earlier NSIS setup and is no longer used. Release binaries themselves are unsigned.
+
+## Other platforms
+
+Linux and macOS have simpler native WebKit interfaces. They share tab titles, reopening tabs, popups, site permissions, HTTPS first, ViewZero's own error pages, the right-click tools, screenshots, recording and bookmarks. They do not include the Windows dashboard, download manager, automatic EasyList updates or the Windows setup. The previous Debian package remains version 0.1.0.
+
+- Linux saves to `Pictures/ViewZero` and `Videos/ViewZero`. Recordings have no sound and need an H.264 encoder such as `gstreamer1.0-plugins-ugly`.
+- macOS saves to `Pictures/ViewZero` and `Movies/ViewZero`. Recording needs macOS 15 and the Screen Recording permission. Tabs are not unloaded automatically.
+- Version 0.4 of both has only been type-checked. `.github/workflows/build.yml` builds and starts them on real systems.
+
+ On Debian, build against GTK 3 and WebKitGTK 4.1 development packages and use `node packaging/deb.mjs` after a release build. On a Mac, run `sh packaging/mac.sh`.
+
+See [NOTICE.txt](NOTICE.txt) for attribution.

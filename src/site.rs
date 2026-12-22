@@ -1,0 +1,714 @@
+// Behaviour that a site can trigger: popups, permissions, full screen, crashes and
+// upgrades to HTTPS. Handlers only queue work. Dialogs open from the message loop.
+use super::*;
+use std::collections::{HashMap, HashSet};
+use windows_sys::Win32::{System::DataExchange::COPYDATASTRUCT, UI::Shell::ShellExecuteW};
+
+pub struct Popup {
+    pub url: String,
+    args: ICoreWebView2NewWindowRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+}
+impl Popup {
+    unsafe fn finish(self, web: Option<&ICoreWebView2>) {
+        if let Some(web) = web {
+            let _ = self.args.SetNewWindow(web);
+        }
+        let _ = self.args.SetHandled(true);
+        let _ = self.deferral.Complete();
+    }
+}
+struct Prompt {
+    args: ICoreWebView2PermissionRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+    web: ICoreWebView2,
+    origin: String,
+    kind: i32,
+}
+thread_local! {
+    static POPUPS: RefCell<Vec<(u64, Popup)>> = const { RefCell::new(vec![]) };
+    static PROMPTS: RefCell<Vec<Prompt>> = const { RefCell::new(vec![]) };
+    static ANSWERS: RefCell<HashMap<(String, i32), bool>> = RefCell::default();
+    static UPGRADES: RefCell<Vec<(ICoreWebView2, String)>> = const { RefCell::new(vec![]) };
+    static ALLOW_HTTP: RefCell<HashSet<String>> = RefCell::default();
+    static MIGRATED: Cell<bool> = const { Cell::new(false) };
+    static KEY_FULL: Cell<bool> = const { Cell::new(false) };
+    static FULL: Cell<bool> = const { Cell::new(false) };
+    static PLACE: Cell<Option<WINDOWPLACEMENT>> = const { Cell::new(None) };
+    static NOTICE: Cell<HWND> = const { Cell::new(null_mut()) };
+}
+pub const PROMPT: u32 = WM_APP + 6;
+pub const UPGRADE: u32 = WM_APP + 7;
+pub const SCREEN_MODE: u32 = WM_APP + 8;
+pub const ENGINE_LOST: u32 = WM_APP + 9;
+pub const NOTICE_TIMER: usize = 4;
+
+// Popups keep their link to the page that opened them. Sign-in windows depend on it.
+pub fn expect(id: u64, popup: Popup) {
+    POPUPS.with_borrow_mut(|p| p.push((id, popup)));
+}
+pub fn attach(id: u64, web: Option<&ICoreWebView2>) {
+    let popup = POPUPS.with_borrow_mut(|p| {
+        p.iter()
+            .position(|(n, _)| *n == id)
+            .map(|i| p.swap_remove(i).1)
+    });
+    if let Some(p) = popup {
+        unsafe { p.finish(web) }
+    }
+}
+fn ask_kind(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
+    Some(match kind {
+        COREWEBVIEW2_PERMISSION_KIND_CAMERA => "use your camera",
+        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => "use your microphone",
+        COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => "know your location",
+        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => "read your clipboard",
+        _ => return None,
+    })
+}
+use crate::rules::origin;
+pub unsafe fn prompts() {
+    for p in PROMPTS.take() {
+        let key = (p.origin.clone(), p.kind);
+        let known = ANSWERS.with_borrow(|a| a.get(&key).copied());
+        let allow = known.unwrap_or_else(|| {
+            // A page in the background never gets to raise a dialog.
+            if actions::page().as_ref() != Some(&p.web) {
+                return false;
+            }
+            let what = ask_kind(COREWEBVIEW2_PERMISSION_KIND(p.kind)).unwrap_or_default();
+            let yes = actions::ask(&format!(
+                "Allow {} to {what}?\n\nViewZero remembers your answer until this window closes.",
+                p.origin
+            ));
+            ANSWERS.with_borrow_mut(|a| a.insert(key, yes));
+            yes
+        });
+        let _ = p.args.SetState(if allow {
+            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+        } else {
+            COREWEBVIEW2_PERMISSION_STATE_DENY
+        });
+        let _ = p.deferral.Complete();
+    }
+}
+// Earlier versions stored a permanent "deny" in the profile, which would hide the question.
+unsafe fn reset_saved(profile: &ICoreWebView2Profile) {
+    let Ok(p) = profile.cast::<ICoreWebView2Profile4>() else {
+        return;
+    };
+    if MIGRATED.replace(true) {
+        return;
+    }
+    let target = p.clone();
+    let _ = p.GetNonDefaultPermissionSettings(
+        &GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |_, list| {
+            let Some(list) = list else { return Ok(()) };
+            let mut n = 0;
+            list.Count(&mut n)?;
+            for i in 0..n {
+                let s = list.GetValueAtIndex(i)?;
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                let mut site = PWSTR::null();
+                s.PermissionKind(&mut kind)?;
+                s.PermissionOrigin(&mut site)?;
+                target.SetPermissionState(
+                    kind,
+                    PCWSTR(wide(&take_pwstr(site)).as_ptr()),
+                    COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+                    &SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(()))),
+                )?;
+            }
+            Ok(())
+        })),
+    );
+}
+pub use crate::rules::{local, INSECURE};
+// Returns true when the navigation must be cancelled because a secure one replaces it.
+pub fn upgrade(web: &ICoreWebView2, id: u64, url: &str, last: &RefCell<Option<String>>) -> bool {
+    let host = crate::shield::hostname(url);
+    let insecure = url
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("http://"));
+    let looped = last
+        .borrow()
+        .as_ref()
+        .is_some_and(|u| crate::shield::hostname(u) == host);
+    if !insecure {
+        if !looped {
+            last.take();
+        }
+        return false;
+    }
+    if local(&host) || !store::pref("secure") || ALLOW_HTTP.with_borrow(|a| a.contains(&host)) {
+        last.take();
+        return false;
+    }
+    // A secure page that sends the visitor back to HTTP would otherwise loop forever.
+    if looped {
+        last.take();
+        post(Event::Broken(id, Some((INSECURE, url.into()))));
+        return true;
+    }
+    let Ok(mut secure) = url::Url::parse(url) else {
+        return true;
+    };
+    // An HTTP port rarely answers HTTPS, but trying it is harmless.
+    if secure.set_scheme("https").is_ok() {
+        *last.borrow_mut() = Some(url.into());
+        UPGRADES.with_borrow_mut(|q| q.push((web.clone(), secure.into())));
+        unsafe {
+            PostMessageW(hwnd(), UPGRADE, 0, 0);
+        }
+    }
+    true
+}
+pub fn accept_http() {
+    let url = actions::address();
+    if SCREEN.with_borrow(|s| s.err) != Some(INSECURE) || !allowed(&url) {
+        return;
+    }
+    if let Some(web) = actions::page() {
+        ALLOW_HTTP.with_borrow_mut(|a| a.insert(crate::shield::hostname(&url)));
+        unsafe {
+            let _ = web.Navigate(PCWSTR(wide(&url).as_ptr()));
+        }
+    }
+}
+pub fn leave_error() {
+    let shield = SCREEN.with_borrow(|s| s.shield.clone());
+    let (Some(web), Some(shield)) = (actions::page(), shield) else {
+        return;
+    };
+    unsafe {
+        if shield.failed.get() {
+            // The failed attempt is an entry in the page history. Step over it.
+            let mut can = windows::core::BOOL::default();
+            let _ = web.CanGoBack(&mut can);
+            if can.as_bool() {
+                let _ = web.GoBack();
+                return;
+            }
+        } else {
+            let mut uri = PWSTR::null();
+            if web.Source(&mut uri).is_ok() {
+                let url = take_pwstr(uri);
+                if allowed(&url) {
+                    post(Event::Restore(shield.tab.get(), url));
+                    return;
+                }
+            }
+        }
+    }
+    command(Home);
+}
+pub unsafe fn upgrades() {
+    for (web, url) in UPGRADES.take() {
+        let _ = web.Navigate(PCWSTR(wide(&url).as_ptr()));
+    }
+}
+pub fn full() -> bool {
+    FULL.get()
+}
+pub fn toggle_full() {
+    // The home screen has no page to fill the display, so F11 maximizes it as before.
+    if actions::page().is_none() {
+        KEY_FULL.set(false);
+        unsafe { act(Action::Max) };
+        return;
+    }
+    KEY_FULL.set(!KEY_FULL.get());
+    sync_full();
+}
+// The window follows F11 and the visible page. Hidden pages have no say.
+pub fn sync_full() {
+    let mut element = windows::core::BOOL::default();
+    if let Some(web) = actions::page() {
+        unsafe {
+            let _ = web.ContainsFullScreenElement(&mut element);
+        }
+    }
+    let want = actions::page().is_some() && (element.as_bool() || KEY_FULL.get());
+    if want == FULL.get() {
+        return;
+    }
+    let win = hwnd();
+    unsafe {
+        if want {
+            let mut place = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetWindowPlacement(win, &mut place) == 0
+                || GetMonitorInfoW(MonitorFromWindow(win, MONITOR_DEFAULTTONEAREST), &mut info) == 0
+            {
+                return;
+            }
+            PLACE.set(Some(place));
+            FULL.set(true);
+            let style = GetWindowLongPtrW(win, GWL_STYLE);
+            SetWindowLongPtrW(win, GWL_STYLE, style & !(WS_OVERLAPPEDWINDOW as isize));
+            let r = info.rcMonitor;
+            SetWindowPos(
+                win,
+                HWND_TOP,
+                r.left,
+                r.top,
+                r.right - r.left,
+                r.bottom - r.top,
+                SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            );
+            notice(
+                r,
+                if element.as_bool() {
+                    "Full screen   ·   Press Esc to exit"
+                } else {
+                    "Full screen   ·   Press F11 to exit"
+                },
+            );
+        } else {
+            FULL.set(false);
+            KEY_FULL.set(false);
+            end_notice();
+            let style = GetWindowLongPtrW(win, GWL_STYLE);
+            SetWindowLongPtrW(win, GWL_STYLE, style | WS_OVERLAPPEDWINDOW as isize);
+            if let Some(place) = PLACE.take() {
+                SetWindowPlacement(win, &place);
+            }
+            SetWindowPos(
+                win,
+                null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED,
+            );
+        }
+        let bar = if FULL.get() { SW_HIDE } else { SW_SHOWNA };
+        ShowWindow(EDIT.get(), bar);
+    }
+    layout();
+}
+// A page that fills the screen could imitate the browser, so say how to leave.
+unsafe fn notice(screen: RECT, message: &str) {
+    end_notice();
+    let (w, h) = (px(320), px(42));
+    let win = CreateWindowExW(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        windows::core::w!("STATIC").0,
+        wide(message).as_ptr(),
+        WS_POPUP | 0x201,
+        screen.left + (screen.right - screen.left - w) / 2,
+        screen.top + px(28),
+        w,
+        h,
+        hwnd(),
+        null_mut(),
+        GetModuleHandleW(null()),
+        null(),
+    );
+    if win.is_null() {
+        return;
+    }
+    SendMessageW(
+        win,
+        WM_SETFONT,
+        GetStockObject(DEFAULT_GUI_FONT) as usize,
+        1,
+    );
+    let corner = 2u32;
+    DwmSetWindowAttribute(win, 33, (&corner as *const u32).cast(), 4);
+    ShowWindow(win, SW_SHOWNOACTIVATE);
+    NOTICE.set(win);
+    SetTimer(hwnd(), NOTICE_TIMER, 3500, None);
+}
+// A short message that goes away by itself.
+pub fn tell(message: &str) {
+    unsafe {
+        let mut r = RECT::default();
+        GetClientRect(hwnd(), &mut r);
+        let mut at = POINT { x: 0, y: px(BAR) };
+        ClientToScreen(hwnd(), &mut at);
+        r.left += at.x;
+        r.right += at.x;
+        r.top = at.y;
+        notice(r, message);
+    }
+}
+pub fn end_notice() {
+    unsafe {
+        KillTimer(hwnd(), NOTICE_TIMER);
+        let win = NOTICE.replace(null_mut());
+        if !win.is_null() {
+            DestroyWindow(win);
+        }
+    }
+}
+pub unsafe fn install(web: &ICoreWebView2, id: u64) -> WinResult<()> {
+    let mut token = 0;
+    menu(web)?;
+    reset_saved(&web.cast::<ICoreWebView2_13>()?.Profile()?);
+    web.add_NewWindowRequested(
+        &NewWindowRequestedEventHandler::create(Box::new(|_, a| {
+            let Some(a) = a else { return Ok(()) };
+            let mut user = windows::core::BOOL::default();
+            a.IsUserInitiated(&mut user)?;
+            let mut uri = PWSTR::null();
+            a.Uri(&mut uri)?;
+            let url = take_pwstr(uri);
+            if !user.as_bool() || !(allowed(&url) || blank(&url)) {
+                return a.SetHandled(true);
+            }
+            let url = if url.is_empty() {
+                "about:blank".into()
+            } else {
+                url
+            };
+            let deferral = a.GetDeferral()?;
+            post(Event::Popup(Popup {
+                url,
+                args: a,
+                deferral,
+            }));
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    web.add_WindowCloseRequested(
+        &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+            post(Event::CloseId(id));
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    web.add_DocumentTitleChanged(
+        &DocumentTitleChangedEventHandler::create(Box::new(move |w, _| {
+            if let Some(w) = w {
+                let mut title = PWSTR::null();
+                w.DocumentTitle(&mut title)?;
+                post(Event::Title(id, take_pwstr(title)));
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    web.add_ContainsFullScreenElementChanged(
+        &ContainsFullScreenElementChangedEventHandler::create(Box::new(|_, _| {
+            PostMessageW(hwnd(), SCREEN_MODE, 0, 0);
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    web.add_ProcessFailed(
+        &ProcessFailedEventHandler::create(Box::new(move |_, a| {
+            let Some(a) = a else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            a.ProcessFailedKind(&mut kind)?;
+            let engine = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+            if engine {
+                PostMessageW(hwnd(), ENGINE_LOST, 0, 0);
+            }
+            if engine || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                post(Event::Crashed(id));
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    web.add_PermissionRequested(
+        &PermissionRequestedEventHandler::create(Box::new(|w, a| {
+            let (Some(web), Some(a)) = (w, a) else {
+                return Ok(());
+            };
+            if let Ok(a) = a.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                a.SetSavesInProfile(false)?;
+            }
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            a.PermissionKind(&mut kind)?;
+            let mut uri = PWSTR::null();
+            a.Uri(&mut uri)?;
+            let site = origin(&take_pwstr(uri));
+            match site {
+                Some(origin) if ask_kind(kind).is_some() && store::pref("ask") => {
+                    let deferral = a.GetDeferral()?;
+                    PROMPTS.with_borrow_mut(|q| {
+                        q.push(Prompt {
+                            args: a,
+                            deferral,
+                            web,
+                            origin,
+                            kind: kind.0,
+                        })
+                    });
+                    PostMessageW(hwnd(), PROMPT, 0, 0);
+                    Ok(())
+                }
+                _ => a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY),
+            }
+        })),
+        &mut token,
+    )
+}
+pub fn explain(status: COREWEBVIEW2_WEB_ERROR_STATUS) -> &'static str {
+    match status {
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => {
+            "This site can't be found\nCheck the address for typing mistakes, or check your internet connection."
+        }
+        COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED => {
+            "You're offline\nCheck your network cable or Wi-Fi, then try again."
+        }
+        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => {
+            "This site took too long to answer\nIt may be busy or down. Try again in a moment."
+        }
+        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CLIENT_CERTIFICATE_CONTAINS_ERRORS => {
+            "This connection isn't private\nThe site could not prove its identity, so ViewZero did not open it."
+        }
+        COREWEBVIEW2_WEB_ERROR_STATUS_REDIRECT_FAILED => {
+            "This page keeps redirecting\nClearing browsing data for the site may help."
+        }
+        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
+        | COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
+        | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET => {
+            "This site didn't accept the connection\nIt may be down, or a firewall may be blocking it."
+        }
+        _ => "This page couldn't be opened\nTry again. If it keeps happening, the site may have a problem.",
+    }
+}
+// Sites usually send their own page with an error. This covers those that send nothing.
+pub fn refused(http: i32) -> &'static str {
+    match http {
+        404 | 410 => "This page doesn't exist\nThe site answered, but it has nothing at this address.",
+        401 | 403 => "You don't have access to this page\nThe site refused the request.",
+        500.. => "This site has a problem\nIts server reported an error. Try again later.",
+        _ => "This page couldn't be opened\nThe site refused the request.",
+    }
+}
+// The engine supplies back, forward, refresh, copy, spelling and link items for the spot
+// that was clicked. ViewZero adds its own page items after them.
+unsafe fn menu(web: &ICoreWebView2) -> WinResult<()> {
+    let env = web
+        .cast::<ICoreWebView2_2>()?
+        .Environment()?
+        .cast::<ICoreWebView2Environment9>()?;
+    let mut token = 0;
+    web.cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(
+        &ContextMenuRequestedEventHandler::create(Box::new(move |_, a| {
+            let Some(a) = a else { return Ok(()) };
+            let items = a.MenuItems()?;
+            let mut n = 0;
+            items.Count(&mut n)?;
+            let mut inspect = n;
+            let mut more = None;
+            for i in (0..n).rev() {
+                let mut name = PWSTR::null();
+                items.GetValueAtIndex(i)?.Name(&mut name)?;
+                let name = take_pwstr(name);
+                #[cfg(debug_assertions)]
+                eprintln!("menu item {name}");
+                match name.as_str() {
+                    "inspectElement" => inspect = i,
+                    "moreTools" => more = Some(i),
+                    _ => {}
+                }
+            }
+            // This submenu holds the engine maker's own tools. Drop it and one divider.
+            if let Some(i) = more {
+                items.RemoveValueAtIndex(i)?;
+                let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default();
+                if i > 0 {
+                    items.GetValueAtIndex(i - 1)?.Kind(&mut kind)?;
+                }
+                let divider = kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR;
+                if divider {
+                    items.RemoveValueAtIndex(i - 1)?;
+                }
+                if inspect > i {
+                    inspect -= 1 + divider as u32;
+                }
+            }
+            let url = actions::address();
+            if !allowed(&url) {
+                return Ok(());
+            }
+            let saved = store::contains("bookmarks", &url);
+            let bookmark = if saved {
+                "Remove bookmark"
+            } else {
+                "Bookmark this page"
+            };
+            for (label, key) in [
+                (bookmark, 68),
+                ("View page source", VIEW_SOURCE),
+                ("Open console", CONSOLE),
+            ] {
+                if key == 68 && private() {
+                    continue;
+                }
+                let item = env.CreateContextMenuItem(
+                    PCWSTR(wide(label).as_ptr()),
+                    None,
+                    COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
+                )?;
+                let mut token = 0;
+                item.add_CustomItemSelected(
+                    &CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
+                        post(Event::Cmd(Command::Utility(key)));
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                items.InsertValueAtIndex(inspect, &item)?;
+                inspect += 1;
+            }
+            Ok(())
+        })),
+        &mut token,
+    )
+}
+pub const VIEW_SOURCE: u32 = 21;
+pub const CONSOLE: u32 = 22;
+pub fn view_source() {
+    let url = actions::address();
+    if allowed(&url) {
+        dispatch(Event::ViewSource(url));
+    }
+}
+// The engine opens its console only from the keyboard, so press its shortcut for the user.
+pub fn console() {
+    let Some(c) = actions::active() else { return };
+    unsafe {
+        // Never type into another program.
+        if GetForegroundWindow() != hwnd() {
+            return;
+        }
+        let _ = c.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        let keys = [VK_CONTROL, VK_SHIFT, 0x4a];
+        let press = |key: u16, up: bool| INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: key,
+                    dwFlags: if up { KEYEVENTF_KEYUP } else { 0 },
+                    ..Default::default()
+                },
+            },
+        };
+        let mut list: Vec<INPUT> = keys.iter().map(|k| press(*k, false)).collect();
+        list.extend(keys.iter().rev().map(|k| press(*k, true)));
+        SendInput(
+            list.len() as u32,
+            list.as_ptr(),
+            std::mem::size_of::<INPUT>() as i32,
+        );
+    }
+}
+pub fn source_of(url: &str) -> Option<&str> {
+    url.strip_prefix("view-source:").filter(|u| allowed(u))
+}
+pub fn blank(url: &str) -> bool {
+    url.is_empty() || url == "about:blank"
+}
+pub fn shutdown() {
+    end_notice();
+    PROMPTS.take();
+    UPGRADES.take();
+    POPUPS.take();
+}
+// "ViewZero.exe --open <address>" is how Windows hands over a link.
+pub fn requested() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    args.find(|a| a == "--open")?;
+    args.next().filter(|u| allowed(u))
+}
+const LINK: usize = 0x565a4c31;
+pub unsafe fn hand_over() -> bool {
+    let Some(url) = requested() else {
+        return false;
+    };
+    let win = FindWindowW(
+        windows::core::w!("ViewZero").0,
+        windows::core::w!("ViewZero").0,
+    );
+    if win.is_null() {
+        return false;
+    }
+    let data = COPYDATASTRUCT {
+        dwData: LINK,
+        cbData: url.len() as u32,
+        lpData: url.as_ptr() as *mut _,
+    };
+    let mut taken = 0;
+    SetForegroundWindow(win);
+    SendMessageTimeoutW(
+        win,
+        WM_COPYDATA,
+        0,
+        &data as *const _ as isize,
+        SMTO_ABORTIFHUNG,
+        3000,
+        &mut taken,
+    ) != 0
+        && taken == 1
+}
+pub unsafe fn receive(data: isize) -> isize {
+    let d = &*(data as *const COPYDATASTRUCT);
+    if d.dwData != LINK || d.lpData.is_null() || d.cbData > 8192 || private() {
+        return 0;
+    }
+    let bytes = std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize);
+    let Ok(url) = std::str::from_utf8(bytes) else {
+        return 0;
+    };
+    if !allowed(url) {
+        return 0;
+    }
+    if IsIconic(hwnd()) != 0 {
+        ShowWindow(hwnd(), SW_RESTORE);
+    }
+    post(Event::Open(url.into()));
+    1
+}
+pub fn default_apps() {
+    unsafe {
+        ShellExecuteW(
+            hwnd(),
+            null(),
+            windows::core::w!("ms-settings:defaultapps").0,
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn local_hosts() {
+        for h in ["localhost", "192.168.1.1", "nas", "printer.local", "[::1]"] {
+            assert!(local(h), "{h}");
+        }
+        for h in ["example.com", "1.2.3.4.example.com", "local.example.org"] {
+            assert!(!local(h), "{h}");
+        }
+    }
+    #[test]
+    fn permission_origins() {
+        assert_eq!(
+            origin("https://meet.example.com:8443/room?x").as_deref(),
+            Some("https://meet.example.com:8443")
+        );
+        assert!(origin("http://example.com/").is_none());
+        assert!(origin("http://localhost:3000/").is_some());
+        assert!(ask_kind(COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS).is_none());
+    }
+}
