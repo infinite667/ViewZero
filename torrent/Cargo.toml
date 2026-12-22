@@ -1,0 +1,25 @@
+[package]
+name = "viewzero-torrent"
+version = "0.4.4"
+edition = "2021"
+license-file = "../LICENSE"
+publish = false
+
+[workspace]
+
+[dependencies]
+librqbit = { version = "9.1", default-features = false, features = ["disable-upload"] }
+# These choose the SHA-1 and TLS that Windows already has.
+librqbit-core = { version = "9.1", default-features = false, features = ["sha1-crypto-hash"] }
+librqbit-sha1-wrapper = { version = "9.1", default-features = false, features = ["sha1-crypto-hash"] }
+reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
+anyhow = "1"
+serde_json = "1"
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "time", "sync"] }
+
+[profile.release]
+opt-level = "z"
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true

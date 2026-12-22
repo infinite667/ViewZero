@@ -12,6 +12,8 @@ pub enum Page {
     Menu,
     // The right-click menu.
     Context,
+    // The question about a torrent.
+    Torrent,
     Shield,
     Appearance,
     Performance,
@@ -78,6 +80,11 @@ enum Click {
     Transfer(usize, bool),
     Folder,
     Pick(usize),
+    TorrentHere,
+    TorrentNo,
+    TorrentOther,
+    TorrentPress(u64),
+    TorrentCancel(u64),
 }
 #[derive(Default)]
 struct Panel {
@@ -154,6 +161,21 @@ pub fn context(entries: Vec<site::Entry>, mut at: POINT) {
         at.x = at.x.min(area.right - w).max(area.left);
         at.y = at.y.min(area.bottom - h).max(area.top);
         show(Context, at, w, h, entries);
+    }
+}
+pub fn ask_torrent() {
+    unsafe {
+        hide();
+        let (w, _) = dimensions();
+        let mut at = POINT {
+            x: px((w - 460) / 2),
+            y: px(BAR + 24),
+        };
+        ClientToScreen(hwnd(), &mut at);
+        show(Torrent, at, px(460), px(216), vec![]);
+        if current().is_null() {
+            torrent::forget();
+        }
     }
 }
 pub fn updated() {
@@ -404,6 +426,20 @@ fn click(c: Click) {
             }
         }
         Click::Transfer(i, cancel) => api::control(i, cancel),
+        Click::TorrentHere => {
+            torrent::accept();
+            open(Downloads);
+        }
+        Click::TorrentNo => {
+            torrent::refuse();
+            UI.with_borrow_mut(|s| s.hover = None);
+        }
+        Click::TorrentOther => {
+            torrent::hand_on();
+            hide();
+        }
+        Click::TorrentPress(key) => torrent::press(key),
+        Click::TorrentCancel(key) => torrent::cancel(key),
         Click::Folder => {
             hide();
             unsafe {
@@ -426,6 +462,9 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
             PostMessageW(win, WM_CLOSE, 0, 0);
         }
         WM_DESTROY => {
+            if UI.with_borrow(|s| s.win == win && s.page == Torrent) {
+                torrent::forget();
+            }
             let context = UI.with_borrow_mut(|s| {
                 let context = s.win == win && s.page == Context;
                 if s.win == win {
@@ -600,6 +639,7 @@ impl Panel {
         match d.s.page {
             Menu => d.menu(),
             Context => d.context(),
+            Torrent => d.torrent(),
             Shield => d.shield(),
             _ => d.dashboard(w),
         }
@@ -687,6 +727,69 @@ impl Draw<'_> {
             true,
         );
         self.y += 33;
+    }
+    unsafe fn torrent(&mut self) {
+        use torrent::Step;
+        let Some(q) = torrent::question() else { return };
+        let (x, w) = (self.x + 10, self.w - 20);
+        let (head, notes, yes, no) = match &q.step {
+            Step::Ask => (
+                "Download this torrent with ViewZero?",
+                [
+                    "It goes to your Downloads folder.",
+                    "Others who share it can see your IP address.",
+                ],
+                ("Yes, download here".to_string(), Click::TorrentHere),
+                ("No", Click::TorrentNo),
+            ),
+            Step::Other(Some(app)) => (
+                "Open it with another app?",
+                ["ViewZero hands the torrent over to this app.", ""],
+                (format!("Open {app}"), Click::TorrentOther),
+                ("Cancel", Click::Hide),
+            ),
+            Step::Other(None) => (
+                "No other torrent app found",
+                [
+                    "Windows has no other app that opens torrents.",
+                    "You can still download it here.",
+                ],
+                ("Download here".into(), Click::TorrentHere),
+                ("Cancel", Click::Hide),
+            ),
+        };
+        self.g.glyph(rect(x - 4, 14, 36, 36), 0xe896, 20, accent());
+        text(self.dc, rect(x + 38, 14, w - 38, 36), head, 18, 650, WHITE, false);
+        self.g.panel(rect(x, 60, w, 40), 10, CARD);
+        text(self.dc, rect(x + 13, 60, w - 26, 40), &q.name, 14, 550, WHITE, false);
+        for (i, note) in notes.iter().enumerate() {
+            let r = rect(x + 2, 106 + 21 * i as i32, w, 22);
+            text(self.dc, r, note, 13, 400, MUTED, false);
+        }
+        let half = (w - 10) / 2;
+        self.button(rect(x, 162, half, 36), &yes.0, yes.1, true);
+        self.button(rect(x + half + 10, 162, half, 36), no.0, no.1, false);
+        self.y = 192;
+    }
+    // One download with its progress bar and two buttons.
+    unsafe fn transfer(
+        &mut self,
+        (file, detail, percent): (&str, &str, i32),
+        first: (&str, Click),
+        second: (&str, Click),
+    ) {
+        let (x, y, w) = (self.x, self.y, self.w);
+        self.g.panel(rect(x, y, w, 83), 12, CARD);
+        text(self.dc, rect(x + 15, y + 6, w - 219, 28), file, 15, 600, WHITE, false);
+        text(self.dc, rect(x + 15, y + 34, w - 215, 25), detail, 13, 400, MUTED, false);
+        self.button(rect(x + w - 195, y + 14, 89, 32), first.0, first.1, true);
+        self.button(rect(x + w - 98, y + 14, 84, 32), second.0, second.1, false);
+        self.g.panel(rect(x + 15, y + 65, w - 30, 6), 3, 0x484156);
+        if percent > 0 {
+            let done = rect(x + 15, y + 65, (w - 30) * percent / 100, 6);
+            self.g.panel(done, 3, accent());
+        }
+        self.y += 93;
     }
     unsafe fn separator(&mut self) {
         self.g
@@ -1238,8 +1341,6 @@ impl Draw<'_> {
                     "   ·   Made by Murat Mehmeti"
                 ));
                 self.version();
-                self.info("Built with Rust, Win32, GDI+ and Microsoft Edge WebView2.");
-                self.info("Network and cosmetic filters use Brave's adblock-rust engine.");
                 if !private() {
                     self.option(
                         "Default browser",
@@ -1343,47 +1444,21 @@ impl Draw<'_> {
             );
             self.y += 43;
             for job in api::progress() {
-                let y = self.y;
-                self.g.panel(rect(x, y, w, 83), 12, CARD);
-                text(
-                    self.dc,
-                    rect(x + 15, y + 6, w - 219, 28),
-                    &job.file,
-                    15,
-                    600,
-                    WHITE,
-                    false,
+                self.transfer(
+                    (&job.file, &job.detail, job.percent),
+                    (
+                        if job.resume { "Resume" } else { "Pause" },
+                        Click::Transfer(job.index, false),
+                    ),
+                    ("Cancel", Click::Transfer(job.index, true)),
                 );
-                text(
-                    self.dc,
-                    rect(x + 15, y + 34, w - 215, 25),
-                    &job.detail,
-                    13,
-                    400,
-                    MUTED,
-                    false,
+            }
+            for t in torrent::rows() {
+                self.transfer(
+                    (&t.name, &t.detail(), t.percent()),
+                    (t.button(), Click::TorrentPress(t.key)),
+                    ("Cancel", Click::TorrentCancel(t.key)),
                 );
-                self.button(
-                    rect(x + w - 195, y + 14, 89, 32),
-                    if job.resume { "Resume" } else { "Pause" },
-                    Click::Transfer(job.index, false),
-                    true,
-                );
-                self.button(
-                    rect(x + w - 98, y + 14, 84, 32),
-                    "Cancel",
-                    Click::Transfer(job.index, true),
-                    false,
-                );
-                self.g.panel(rect(x + 15, y + 65, w - 30, 6), 3, 0x484156);
-                if job.percent > 0 {
-                    self.g.panel(
-                        rect(x + 15, y + 65, (w - 30) * job.percent / 100, 6),
-                        3,
-                        accent(),
-                    );
-                }
-                self.y += 93;
             }
         }
         if private() {

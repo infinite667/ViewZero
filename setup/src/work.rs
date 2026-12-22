@@ -31,6 +31,7 @@ const CLIENT: &str = r"Software\Clients\StartMenuInternet\ViewZero";
 const HANDLER: &str = r"Software\Classes\ViewZeroURL";
 const ENGINE: &str =
     r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+const TORRENT: &str = "ViewZero-Torrent.exe";
 const BUSY: &str = "ViewZero is open. Close every ViewZero window, then try again.";
 
 pub fn wide(s: &str) -> Vec<u16> {
@@ -189,7 +190,7 @@ fn payload() -> Result<Vec<Vec<u8>>, String> {
         files.push(raw.get(4..end).ok_or_else(damaged)?.to_vec());
         raw.drain(..end);
     }
-    (files.len() == 3).then_some(files).ok_or_else(damaged)
+    (files.len() == 4).then_some(files).ok_or_else(damaged)
 }
 // Write beside the target and swap, so a failed update leaves the old version working.
 fn replace(path: &Path, data: &[u8]) -> Result<(), String> {
@@ -327,10 +328,13 @@ pub fn install(
     let remover = dir.join("Uninstall.exe");
     if std::env::args().any(|a| a == "--update") {
         wait(&exe, report);
+        // It ends a moment after the browser when a torrent was active.
+        wait(&dir.join(TORRENT), report);
     }
     replace(&exe, &files[0])?;
     replace(&remover, &files[1])?;
-    replace(&dir.join("NOTICE.txt"), &files[2])?;
+    replace(&dir.join(TORRENT), &files[2])?;
+    replace(&dir.join("NOTICE.txt"), &files[3])?;
     if !skip_engine && needs_engine() {
         report("Downloading Microsoft WebView2. This can take a few minutes…");
         engine()?;
@@ -360,7 +364,7 @@ pub fn install(
     }
     number(UNINSTALL, "NoModify", 1);
     number(UNINSTALL, "NoRepair", 1);
-    let size = files[0].len() + files[1].len() + files[2].len();
+    let size: usize = files.iter().map(Vec::len).sum();
     number(UNINSTALL, "EstimatedSize", (size / 1024) as u32);
     // Lets Windows Settings offer ViewZero as a default browser. The user decides there.
     let open = format!("\"{exe}\" --open \"%1\"");
@@ -423,6 +427,7 @@ pub fn remove(data: bool, report: &dyn Fn(&str)) -> Result<(), String> {
         }
     }
     let _ = fs::remove_file(dir.join("NOTICE.txt"));
+    let _ = fs::remove_file(dir.join(TORRENT));
     for place in [known(&FOLDERID_Desktop), known(&FOLDERID_Programs)]
         .into_iter()
         .flatten()
@@ -483,8 +488,10 @@ mod tests {
     #[test]
     fn payload_is_complete() {
         let files = payload().unwrap();
-        assert!(files[0].starts_with(b"MZ") && files[1].starts_with(b"MZ"));
-        assert!(files[2].starts_with(b"ViewZero"));
+        assert!(files[..3].iter().all(|f| f.starts_with(b"MZ")));
+        assert!(files[3].starts_with(b"ViewZero"));
+        let notice = String::from_utf8_lossy(&files[3]);
+        assert!(notice.contains("librqbit 9") && notice.contains("Apache License"));
     }
     #[test]
     #[ignore = "downloads Microsoft's bootstrapper without running it"]

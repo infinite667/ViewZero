@@ -189,6 +189,15 @@ pub fn bookmark(url: &str) {
         record("bookmarks", url)
     }
 }
+pub fn forget(kind: &str, value: &str) {
+    if !private() && !value.is_empty() {
+        query(&format!(
+            "DELETE FROM library WHERE kind={} AND value={}",
+            quote(kind),
+            quote(value)
+        ));
+    }
+}
 pub fn remove(id: i64) {
     query(&format!("DELETE FROM library WHERE id={id}"));
 }

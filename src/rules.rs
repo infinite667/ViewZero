@@ -56,6 +56,12 @@ pub fn tab_under(
         && !to.is_empty()
         && owner(&from) != owner(&to)
 }
+// An ad trick: a click opens a copy of the page it was made on, and the link is never followed.
+#[cfg(any(windows, test))]
+pub fn copy_of(from: &str, to: &str) -> bool {
+    let page = |s: &str| s.split('#').next().unwrap_or_default().trim_end_matches('/').to_owned();
+    !page(from).is_empty() && page(from) == page(to)
+}
 // Never write over an earlier screenshot or recording.
 pub fn unique(folder: PathBuf, stamp: &str, ending: &str) -> PathBuf {
     let mut path = folder.join(format!("ViewZero {stamp}.{ending}"));
@@ -197,6 +203,12 @@ mod ports {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn copies_of_a_page() {
+        assert!(copy_of("https://a.b/list/1/", "https://a.b/list/1#x"));
+        assert!(!copy_of("https://a.b/list/1", "https://a.b/list/2"));
+        assert!(!copy_of("", ""));
+    }
     #[test]
     fn page_left_behind() {
         let site = "https://1337x.to/search/a/1/";

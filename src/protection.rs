@@ -48,6 +48,8 @@ pub struct Shield {
     pub tab: Cell<u64>,
     // When this page last opened a tab.
     pub opened: Cell<Option<Instant>>,
+    // The link behind a click that an advert took away. It is always followed.
+    pub wanted: RefCell<String>,
     // When the person last came to this page.
     pub shown_at: Cell<Option<Instant>>,
     // The page that opened this tab, while the tab may still turn out to be an advert.
@@ -67,7 +69,7 @@ impl Shield {
     }
     // Returns true when an advert is behind this navigation.
     unsafe fn advert(self: &Rc<Self>, id: u64, url: &str, clicked: bool) -> bool {
-        if !self.enabled() {
+        if !self.enabled() || *self.wanted.borrow() == url {
             return false;
         }
         let since = self.opened.get().map(|t| t.elapsed());
@@ -146,6 +148,14 @@ impl Shield {
                     let url = take_pwstr(uri);
                     let mut clicked = windows::core::BOOL::default();
                     a.IsUserInitiated(&mut clicked)?;
+                    if torrent::magnet(&url) {
+                        a.SetCancel(true)?;
+                        // A page in the background never gets to ask.
+                        if clicked.as_bool() && actions::page().as_ref() == Some(&web) {
+                            torrent::offer(&url);
+                        }
+                        return Ok(());
+                    }
                     if allowed(&url) && state.advert(id, &url, clicked.as_bool()) {
                         a.SetCancel(true)?;
                         return Ok(());

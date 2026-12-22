@@ -14,6 +14,15 @@ try {
     New-Item -ItemType Directory -Path dist -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $target 'release\viewzero.exe') -Destination dist\ViewZero.exe
 
+    # The torrent downloader is a program of its own, so the browser stays small in memory.
+    $torrentTarget = Join-Path $target 'torrent'
+    Push-Location torrent
+    try {
+        cargo build --release --locked --target-dir $torrentTarget
+        if ($LASTEXITCODE -ne 0) { throw 'Torrent downloader build failed.' }
+    } finally { Pop-Location }
+    Copy-Item -LiteralPath (Join-Path $torrentTarget 'release\viewzero-torrent.exe') -Destination dist\ViewZero-Torrent.exe
+
     # The setup crate is built twice: first as the uninstaller, then as the setup that carries it.
     $setupTarget = Join-Path $target 'setup'
     $built = Join-Path $setupTarget 'release\viewzero-setup.exe'
@@ -25,9 +34,10 @@ try {
         Copy-Item -LiteralPath $built -Destination $remover
         $env:VZ_APP = (Resolve-Path ..\dist\ViewZero.exe).Path
         $env:VZ_REMOVER = $remover
+        $env:VZ_TORRENT = (Resolve-Path ..\dist\ViewZero-Torrent.exe).Path
         cargo build --release --locked --target-dir $setupTarget
         if ($LASTEXITCODE -ne 0) { throw 'Setup build failed.' }
-    } finally { Pop-Location; Remove-Item Env:VZ_APP, Env:VZ_REMOVER -ErrorAction SilentlyContinue }
+    } finally { Pop-Location; Remove-Item Env:VZ_APP, Env:VZ_REMOVER, Env:VZ_TORRENT -ErrorAction SilentlyContinue }
     Copy-Item -LiteralPath $built -Destination dist\ViewZero-Setup.exe
 
     $size = (Get-Item dist\ViewZero-Setup.exe).Length

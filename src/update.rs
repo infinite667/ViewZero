@@ -247,6 +247,17 @@ mod tests {
     }
     const SAMPLE: [u8; 32] = [0x9b, 0x8d, 0xb5, 0x10, 0xef, 0x42, 0xb8, 0xed, 0x54, 0xa3, 0x71, 0x26, 0x36, 0xfd, 0xa5, 0x5a, 0x4f, 0x8c, 0xfc, 0xd5, 0x49, 0x3e, 0x20, 0xb7, 0x4a, 0xb0, 0x0c, 0xd4, 0xf3, 0x97, 0x9f, 0x2d, ];
     #[test]
+    #[ignore = "downloads the latest public release"]
+    fn live_release() {
+        let route = format!("/repos/{REPO}/releases/latest");
+        let text = get("api.github.com", &route, 1 << 20, &|_| {}).unwrap();
+        let r = read(&String::from_utf8(text).unwrap(), "0.4.2").unwrap().unwrap();
+        let route = format!("/{REPO}/releases/download/v{}/{FILE}", r.version);
+        let data = get("github.com", &route, r.size, &|_| {}).unwrap();
+        assert!(genuine(&data, &r));
+        eprintln!("Verified {} with {} bytes", r.version, data.len());
+    }
+    #[test]
     fn checks_the_file() {
         // SHA-256 of "MZ" from an independent tool.
         let mut r = Release {

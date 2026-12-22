@@ -361,19 +361,42 @@ pub fn end_notice() {
         }
     }
 }
+// Goes to the link under the mouse, because the page cancelled the click on it.
+unsafe fn follow(web: &ICoreWebView2, shield: &Rc<Shield>) -> WinResult<()> {
+    let (target, shield) = (web.clone(), shield.clone());
+    web.ExecuteScript(
+        windows::core::w!("(document.querySelector('a[href]:hover')||{}).href||''"),
+        &ExecuteScriptCompletedHandler::create(Box::new(move |_, result| {
+            let url: String = serde_json::from_str(&result).unwrap_or_default();
+            if torrent::magnet(&url) {
+                torrent::offer(&url);
+            } else if allowed(&url) && !crate::rules::copy_of(&shield.address(), &url) {
+                shield.wanted.replace(url.clone());
+                target.Navigate(PCWSTR(wide(&url).as_ptr()))?;
+            }
+            Ok(())
+        })),
+    )
+}
 pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinResult<()> {
     let mut token = 0;
     menu(web)?;
     reset_saved(&web.cast::<ICoreWebView2_13>()?.Profile()?);
     let shield = shield.clone();
     web.add_NewWindowRequested(
-        &NewWindowRequestedEventHandler::create(Box::new(move |_, a| {
-            let Some(a) = a else { return Ok(()) };
+        &NewWindowRequestedEventHandler::create(Box::new(move |web, a| {
+            let (Some(web), Some(a)) = (web, a) else {
+                return Ok(());
+            };
             let mut user = windows::core::BOOL::default();
             a.IsUserInitiated(&mut user)?;
             let mut uri = PWSTR::null();
             a.Uri(&mut uri)?;
             let url = take_pwstr(uri);
+            if user.as_bool() && torrent::magnet(&url) {
+                torrent::offer(&url);
+                return a.SetHandled(true);
+            }
             if !user.as_bool() || !(allowed(&url) || blank(&url)) {
                 return a.SetHandled(true);
             }
@@ -392,6 +415,12 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
                     return a.SetHandled(true);
                 }
                 shield.opened.set(Some(Instant::now()));
+                if crate::rules::copy_of(&from, &url) {
+                    shield.note(&url, "popup");
+                    PostMessageW(hwnd(), BLOCKED, 0, 0);
+                    follow(&web, &shield)?;
+                    return a.SetHandled(true);
+                }
             }
             let deferral = a.GetDeferral()?;
             post(Event::Popup(Popup {

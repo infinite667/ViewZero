@@ -17,6 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --release --locked
       - run: cargo test --release --locked private_and_filtering -- --ignored
+      - run: cargo test --locked
+        working-directory: torrent
       - run: ./packaging/windows.ps1
         shell: powershell
       - uses: actions/upload-artifact@v4

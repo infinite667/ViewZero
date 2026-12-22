@@ -1,4 +1,4 @@
-// Packs the browser, and the uninstaller into one block that Windows itself can unpack, then writes the icon and manifest resources.
+// Packs the browser, the uninstaller and the torrent downloader into one block that Windows itself can unpack, then writes the icon and manifest resources.
 use std::{env, fs, path::PathBuf};
 use windows_sys::Win32::Storage::Compression::*;
 
@@ -41,21 +41,24 @@ const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 
 fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    for v in ["VZ_APP", "VZ_REMOVER"] {
+    for v in ["VZ_APP", "VZ_REMOVER", "VZ_TORRENT"] {
         println!("cargo:rerun-if-env-changed={v}");
     }
     let mut block = vec![];
     if env::var_os("CARGO_FEATURE_REMOVER").is_none() {
         // Each entry is a 4-byte length followed by the file.
-        for v in ["VZ_APP", "VZ_REMOVER"] {
+        for v in ["VZ_APP", "VZ_REMOVER", "VZ_TORRENT"] {
             let file = env::var(v).unwrap_or_else(|_| panic!("{v} must name a file"));
             println!("cargo:rerun-if-changed={file}");
             let data = fs::read(&file).unwrap_or_else(|e| panic!("{file}: {e}"));
             block.extend((data.len() as u32).to_le_bytes());
             block.extend(data);
         }
-        let notice = fs::read("../NOTICE.txt").unwrap();
+        let mut notice = fs::read("../NOTICE.txt").unwrap();
+        notice.extend(b"\n\n");
+        notice.extend(fs::read("../torrent/LICENSES.txt").unwrap());
         println!("cargo:rerun-if-changed=../NOTICE.txt");
+        println!("cargo:rerun-if-changed=../torrent/LICENSES.txt");
         block.extend((notice.len() as u32).to_le_bytes());
         block.extend(notice);
         block = pack(&block);

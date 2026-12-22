@@ -64,6 +64,8 @@ mod record;
 mod site;
 #[path = "store.rs"]
 mod store;
+#[path = "torrent.rs"]
+mod torrent;
 #[path = "update.rs"]
 mod update;
 pub use site::{expect as popup, requested, Popup};
@@ -598,7 +600,12 @@ fn submit(edit: HWND) {
         unsafe {
             SetFocus(hwnd());
         }
-        dispatch(Event::Input(String::from_utf16_lossy(&buf[..n as usize])));
+        let typed = String::from_utf16_lossy(&buf[..n as usize]);
+        if torrent::magnet(typed.trim()) {
+            torrent::offer(typed.trim());
+        } else {
+            dispatch(Event::Input(typed));
+        }
     } else {
         unsafe {
             SetFocus(edit);
@@ -790,6 +797,13 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         {
             if GetWindowTextLengthW(lp as HWND) > 0 && store::pref("warm") {
                 warm();
+            }
+        }
+        torrent::CHANGED => {
+            if wp == 1 {
+                panel::ask_torrent();
+            } else {
+                torrent::news();
             }
         }
         update::CHANGED => {

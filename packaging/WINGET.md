@@ -1,15 +1,15 @@
 # Publishing ViewZero on winget
 
 Do this after the release is public on GitHub, because winget downloads the setup from there.
-In the commands, replace 0.4.3 with the version you are publishing.
+In the commands, replace 0.4.4 with the version you are publishing.
 
 ## The first time
 
 1. Install Microsoft's tool: `winget install Microsoft.WingetCreate`
 2. Write and check the three winget files, from the ViewZero folder:
-   `powershell -ExecutionPolicy Bypass -File packaging\winget.ps1 -Version 0.4.3`
+   `powershell -ExecutionPolicy Bypass -File packaging\winget.ps1 -Version 0.4.4`
 3. Sign in to GitHub: `wingetcreate token --store`
-4. Send it: `wingetcreate submit --prtitle "New package: infinite667.ViewZero version 0.4.3" target\winget\0.4.3`
+4. Send it: `wingetcreate submit --prtitle "New package: infinite667.ViewZero version 0.4.4" target\winget\0.4.4`
    This opens a pull request on microsoft/winget-pkgs from your GitHub account.
 5. A bot asks you to accept Microsoft's contributor agreement. This is needed once.
 6. Microsoft installs ViewZero on a test PC and scans it. Answer within 10 days if the label

@@ -231,10 +231,12 @@ unsafe fn path(op: &ICoreWebView2DownloadOperation) -> String {
 }
 unsafe fn start(a: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<bool> {
     let op = a.DownloadOperation()?;
-    if private() || store::pref("confirm") {
-        let mut p = PWSTR::null();
-        a.ResultFilePath(&mut p)?;
-        let proposed = take_pwstr(p);
+    let mut p = PWSTR::null();
+    a.ResultFilePath(&mut p)?;
+    let proposed = take_pwstr(p);
+    // A torrent file gets its own question when it is here.
+    let torrent = proposed.to_ascii_lowercase().ends_with(".torrent");
+    if !torrent && (private() || store::pref("confirm")) {
         let name = std::path::Path::new(&proposed)
             .file_name()
             .and_then(|p| p.to_str())
@@ -251,7 +253,11 @@ unsafe fn start(a: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<bool> {
                 let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
                 job.State(&mut state)?;
                 if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                    store::record("downloads", &path(&job));
+                    let file = path(&job);
+                    store::record("downloads", &file);
+                    if file.to_ascii_lowercase().ends_with(".torrent") {
+                        torrent::offer(&file);
+                    }
                 }
                 PostMessageW(hwnd(), WM_APP + 4, 0, 0);
             }
@@ -360,7 +366,7 @@ pub fn control(i: usize, cancel: bool) {
     }
 }
 pub fn busy() -> bool {
-    JOBS.with_borrow(|q| !q.is_empty())
+    torrent::active() || JOBS.with_borrow(|q| !q.is_empty())
 }
 thread_local! {
     pub static MEMORY:Cell<usize>=const{Cell::new(0)};
