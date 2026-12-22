@@ -1,4 +1,6 @@
 ViewZero 0.4.3
+Copyright (c) 2026 Murat Mehmeti. Open source under the MIT licence.
+https://github.com/infinite667/ViewZero
 
 Ad blocking uses adblock-rust 0.14.0 by Brave Software, Inc.
 Unmodified source https://crates.io/crates/adblock/0.14.0

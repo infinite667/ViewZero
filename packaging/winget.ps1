@@ -1,6 +1,6 @@
 # Writes the three winget files for a published release and checks them.
 # Run: powershell -ExecutionPolicy Bypass -File packaging\winget.ps1 -Version 0.4.3
-param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version, [string]$License = 'Proprietary')
+param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version, [string]$License = 'MIT')
 $ErrorActionPreference = 'Stop'
 $id = 'infinite667.ViewZero'
 $repo = 'https://github.com/infinite667/ViewZero'

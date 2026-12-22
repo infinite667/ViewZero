@@ -77,4 +77,6 @@ Linux and macOS have simpler native WebKit interfaces. They share tab titles, re
 
 On Debian, build against GTK 3 and WebKitGTK 4.1 development packages and use `node packaging/deb.mjs` after a release build. On a Mac, run `sh packaging/mac.sh`.
 
-See [NOTICE.txt](NOTICE.txt) for attribution.
+## Licence
+
+ViewZero is open source under the [MIT licence](LICENSE). The adblock-rust engine, EasyList and EasyPrivacy keep their own licences, which are listed in [NOTICE.txt](NOTICE.txt).

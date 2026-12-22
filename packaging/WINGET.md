@@ -7,8 +7,7 @@ In the commands, replace 0.4.3 with the version you are publishing.
 
 1. Install Microsoft's tool: `winget install Microsoft.WingetCreate`
 2. Write and check the three winget files, from the ViewZero folder:
-   `powershell -ExecutionPolicy Bypass -File packaging\winget.ps1 -Version 0.4.3 -License MIT`
-   Use the licence that the repository really has. Without `-License`, the files say "Proprietary".
+   `powershell -ExecutionPolicy Bypass -File packaging\winget.ps1 -Version 0.4.3`
 3. Sign in to GitHub: `wingetcreate token --store`
 4. Send it: `wingetcreate submit --prtitle "New package: infinite667.ViewZero version 0.4.3" target\winget\0.4.3`
    This opens a pull request on microsoft/winget-pkgs from your GitHub account.
