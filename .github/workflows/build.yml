@@ -23,7 +23,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly xvfb xdotool openbox imagemagick ffmpeg
+      - run: sudo apt-get update && sudo apt-get install -y libunwind-dev
+      - run: sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libgstreamer1.0-dev gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly xvfb xdotool openbox imagemagick ffmpeg
       - run: cargo test --locked
       - run: cargo build --release --locked
       - run: node packaging/deb.mjs
