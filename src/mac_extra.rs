@@ -626,7 +626,7 @@ pub unsafe fn install(w: Obj, id: u64) {
 // The home screen doubles as the error page.
 pub unsafe fn error_page(start: Obj) {
     let hint: Obj = msg_send![class!(NSTextField), wrappingLabelWithString: &*text("")];
-    send![hint, setAlignment: 1isize];
+    send![hint, setAlignment: CENTER];
     send![hint, setFrame: frame(140., 370., 800., 60.)];
     add(start, hint, 10);
     HINT.set(hint);

@@ -14,6 +14,8 @@ use std::{cell::Cell, ptr::null_mut};
 extern "C" {}
 type Obj = *mut AnyObject;
 const NIL: Obj = null_mut();
+// NSTextAlignmentCenter has a different number on each processor.
+pub const CENTER: isize = if cfg!(target_arch = "aarch64") { 1 } else { 2 };
 thread_local! {
     static WIN:Cell<Obj>=const{Cell::new(NIL)};
     static ROOT:Cell<Obj>=const{Cell::new(NIL)};
@@ -427,7 +429,7 @@ pub fn run() {
         let font: Obj = msg_send![class!(NSFont),boldSystemFontOfSize:32f64];
         send![label,setFont:font];
         send![label,setFrame:frame(40.,440.,1000.,52.)];
-        send![label,setAlignment:1isize];
+        send![label,setAlignment: CENTER];
         add(start, label, 10);
         extra::error_page(start);
         for (i, (s, _)) in LINKS.iter().enumerate() {
