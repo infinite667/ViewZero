@@ -36,6 +36,9 @@ objc2 = "0.6"
 block2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSString", "NSGeometry", "NSObject", "NSArray", "std", "objc2-core-foundation"] }
 
+[dev-dependencies]
+serde_json = "1"
+
 [profile.release]
 opt-level = "z"
 codegen-units = 1
