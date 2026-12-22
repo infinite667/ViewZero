@@ -1,21 +1,40 @@
-MIT License
+ViewZero Source Available License 1.0
 
-Copyright (c) 2026 Murat Mehmeti
+Copyright (c) 2026 Murat Mehmeti. All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+The source code of ViewZero is public so that anyone can read it and check what
+it does. It is not open source software.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+You may, free of charge:
+
+1. Read the source code, and quote short parts of it to discuss, review or
+   report a problem with ViewZero.
+2. Install and use the official ViewZero releases, privately or at work.
+3. Share a link to the official releases. A package manager may offer them,
+   as long as the files are unchanged.
+
+Without written permission from Murat Mehmeti, you may not:
+
+1. Copy, change or build on the source code, or use any part of it in another
+   project, except as allowed above.
+2. Publish, share or sell ViewZero, a changed version of it, or software based
+   on it, except as allowed above.
+3. Use the ViewZero name or logo, or the author's name or picture, for another
+   product.
+
+If you send a change to the ViewZero repository, for example as a pull request,
+you allow Murat Mehmeti to use, change and publish it as part of ViewZero.
+
+This license does not limit rights that the law gives you, or that the GitHub
+Terms of Service give to GitHub users, such as viewing and forking a public
+repository on GitHub.
+
+Parts made by others keep their own licenses, which NOTICE.txt lists. This
+license does not limit your rights to those parts.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHOR BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

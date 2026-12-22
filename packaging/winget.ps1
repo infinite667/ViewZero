@@ -1,6 +1,6 @@
 # Writes the three winget files for a published release and checks them.
 # Run: powershell -ExecutionPolicy Bypass -File packaging\winget.ps1 -Version 0.4.3
-param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version, [string]$License = 'MIT')
+param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version)
 $ErrorActionPreference = 'Stop'
 $id = 'infinite667.ViewZero'
 $repo = 'https://github.com/infinite667/ViewZero'
@@ -43,7 +43,9 @@ PublisherUrl: https://github.com/infinite667
 PublisherSupportUrl: $repo/issues
 PackageName: ViewZero
 PackageUrl: $repo
-License: $License
+License: ViewZero Source Available License 1.0
+LicenseUrl: $repo/blob/v$Version/LICENSE
+Copyright: Copyright (c) 2026 Murat Mehmeti
 ShortDescription: A lightweight web browser written in Rust, with ad and tracker blocking built in.
 Moniker: viewzero
 Tags:

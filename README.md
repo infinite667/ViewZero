@@ -79,4 +79,4 @@ On Debian, build against GTK 3 and WebKitGTK 4.1 development packages and use `n
 
 ## Licence
 
-ViewZero is open source under the [MIT licence](LICENSE). The adblock-rust engine, EasyList and EasyPrivacy keep their own licences, which are listed in [NOTICE.txt](NOTICE.txt).
+ViewZero is source available. You can read the code and use the official releases for free, but you may not copy the code, build on it or share your own version without permission. See the [licence](LICENSE). The adblock-rust engine, EasyList and EasyPrivacy keep their own licences, which are listed in [NOTICE.txt](NOTICE.txt).
