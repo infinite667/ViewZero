@@ -11,7 +11,7 @@ Architecture: amd64
 Maintainer: ViewZero project <viewzero@example.invalid>
 Section: web
 Priority: optional
-Depends: libc6 (>= 2.36), libgcc-s1, libgtk-3-0 (>= 3.24) | libgtk-3-0t64, libglib2.0-0 | libglib2.0-0t64, libwebkit2gtk-4.1-0 (>= 2.40), libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
+Depends: libc6 (>= 2.35), libgcc-s1, libgtk-3-0 (>= 3.24) | libgtk-3-0t64, libglib2.0-0 | libglib2.0-0t64, libwebkit2gtk-4.1-0 (>= 2.40), libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good
 Recommends: gstreamer1.0-plugins-ugly
 Description: Lightweight Rust browser with a native GTK interface
  Uses the system WebKitGTK engine and supports private windows.
