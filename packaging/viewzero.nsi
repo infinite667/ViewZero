@@ -16,7 +16,7 @@ UninstallIcon "..\assets\viewzero.ico"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\ViewZero"
 SetCompressor /SOLID lzma
-BrandingText "ViewZero  /  Darkus   0.2.0"
+BrandingText "ViewZero"
 InstallButtonText "Install ViewZero"
 ShowInstDetails nevershow
 Page custom Welcome Leave
@@ -58,7 +58,7 @@ Function Welcome
   CreateFont $2 "Segoe UI" 18 700
   SendMessage $1 ${WM_SETFONT} $2 1
   SetCtlColors $1 F5F2FF 171420
-  ${NSD_CreateLabel} 52u 36u 230u 15u "Darkus   /   A lightweight browser for Windows"
+  ${NSD_CreateLabel} 52u 36u 230u 15u "A lightweight browser for Windows"
   Pop $1
   SetCtlColors $1 C4A4FF 171420
   ${NSD_CreateCheckbox} 17u 61u 123u 18u "Desktop shortcut"

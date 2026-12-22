@@ -19,17 +19,8 @@ fn pixel(x: f32, y: f32) -> [u8; 4] {
     }
     [32, 15, 19, 255]
 }
-fn record(file: &mut Vec<u8>, kind: u16, id: u16, data: &[u8]) {
-    file.extend((data.len() as u32).to_le_bytes());
-    file.extend(32u32.to_le_bytes());
-    for word in [0xffff, kind, 0xffff, id, 0, 0, 0x1030, 0, 0, 0, 0, 0] {
-        file.extend(word.to_le_bytes());
-    }
-    file.extend(data);
-    while file.len() % 4 != 0 {
-        file.push(0);
-    }
-}
+#[path = "packaging/version.rs"]
+mod version;
 fn main() {
     // Load the recorder's libraries only when a recording starts. Startup stays light, and
     // editions of Windows without media features can still run the browser.
@@ -40,15 +31,13 @@ fn main() {
         println!("cargo:rustc-link-arg=delayimp.lib");
     }
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=packaging/version.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
     #[cfg(windows)]
     compile_filters();
-    let mut res = vec![];
-    record(&mut res, 0, 0, &[]);
-    res[20] = 0;
-    res[21] = 0;
+    let mut res = version::start();
     let sizes = [16u32, 24, 32, 48, 64, 128];
     let mut group = vec![0, 0, 1, 0, sizes.len() as u8, 0];
     for (i, n) in sizes.into_iter().enumerate() {
@@ -76,12 +65,13 @@ fn main() {
         }
         ico.resize(ico.len() + ((n.div_ceil(32)) * 4 * n) as usize, 0);
         let id = i as u16 + 1;
-        record(&mut res, 3, id, &ico);
+        version::record(&mut res, 3, id, &ico);
         group.extend([n as u8, n as u8, 0, 0, 1, 0, 32, 0]);
         group.extend((ico.len() as u32).to_le_bytes());
         group.extend(id.to_le_bytes());
     }
-    record(&mut res, 14, 1, &group);
+    version::record(&mut res, 14, 1, &group);
+    version::record(&mut res, 16, 1, &version::details("ViewZero.exe", "ViewZero web browser"));
     let path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("viewzero.res");
     std::fs::write(&path, res).unwrap();
     println!("cargo:rustc-link-arg={}", path.display());

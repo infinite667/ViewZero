@@ -379,7 +379,7 @@ pub fn news() {
     }
     for row in done {
         send(json!({"do": "remove", "key": row.key, "files": false}));
-        store::record("downloads", &row.path);
+        store::record("finished", &row.path);
         forget_row(&row);
         site::tell(&format!("Downloaded {}", short(&row.name)));
     }

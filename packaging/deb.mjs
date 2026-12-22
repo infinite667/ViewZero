@@ -8,7 +8,8 @@ const version=read('Cargo.toml','utf8').match(/^version = "([^"]+)"/m)[1];
 const control = `Package: viewzero
 Version: ${version}
 Architecture: amd64
-Maintainer: ViewZero project <viewzero@example.invalid>
+Maintainer: Murat Mehmeti <248519373+infinite667@users.noreply.github.com>
+Homepage: https://github.com/infinite667/ViewZero
 Section: web
 Priority: optional
 Depends: libc6 (>= 2.35), libgcc-s1, libgtk-3-0 (>= 3.24) | libgtk-3-0t64, libglib2.0-0 | libglib2.0-0t64, libwebkit2gtk-4.1-0 (>= 2.40), libgstreamer1.0-0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good

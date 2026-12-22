@@ -58,7 +58,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - The download runs in `ViewZero-Torrent.exe`, which uses [librqbit](https://github.com/ikatson/rqbit). It starts with the first torrent and ends with the last, so it costs nothing otherwise.
 - It only makes outgoing connections and does not upload, so Windows has no reason to ask about network access. Others who share the torrent can see your IP address, as with every torrent app. This is also true in private windows.
 - Files go to the Downloads folder. A new torrent never overwrites a file: it gets a folder of its own if the name is taken. File names that could leave that folder are refused. Finished files carry the Windows mark for files from the internet.
-- Unfinished torrents stay in Downloads after a restart and wait for "Resume". "Cancel" removes the unfinished files. Private windows remember nothing.
+- Torrents have a page of their own under Downloads. Unfinished ones stay there after a restart and wait for "Resume". "Cancel" removes the unfinished files. Private windows remember nothing.
 - Linux and macOS do not have this yet.
 
 ## Building and checking

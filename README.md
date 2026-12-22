@@ -1,81 +1,203 @@
+<h1 align="center">ViewZero</h1>
+
 <div align="center">
 
 <img src="assets/viewzero.svg" width="96" alt="ViewZero logo">
 
-# ViewZero
+![Language: Rust](https://img.shields.io/badge/Language-Rust-B7410E?style=flat-square) ![Platforms: Windows, Linux, macOS](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-0078D6?style=flat-square) ![Licence: Source available](https://img.shields.io/badge/Licence-Source%20available-8052EF?style=flat-square)
 
-**A small, fast browser that keeps ads and trackers out.**
+*A lightweight browser that blocks ads and trackers.*
 
-Made in Rust by [Murat Mehmeti](https://github.com/infinite667), for Windows, Linux and macOS.
+**Developed by [Murat Mehmeti — infinite667](https://github.com/infinite667)**
 
-[**Download**](https://github.com/infinite667/ViewZero/releases/latest) · [What it does](#what-it-does) · [Shortcuts](#shortcuts) · [Details](docs/DETAILS.md)
+[**Download the latest version**](https://github.com/infinite667/ViewZero/releases/latest)
 
 <img src="docs/home.jpg" width="820" alt="The ViewZero home screen">
 
 </div>
 
-## Why ViewZero
+---
 
-- **Light.** The Windows setup is 6.3 MB. On our test PC the home screen opened in 0.2 seconds and used 3.4 MB of memory. The web engine starts when you need it, and tabs you leave alone go to sleep.
-- **Private.** Ads and trackers are blocked from the first page on. No account, and no data about you is sent to us.
-- **Yours to decide.** ViewZero asks before a site uses your camera, before it opens a page without encryption, and before it updates.
+## Table of Contents
 
-## What it does
+- [Overview](#overview)
+- [Project Details](#project-details)
+- [Features](#features)
+- [Platform Support](#platform-support)
+- [Installation](#installation)
+- [Torrents](#torrents)
+- [Keyboard Shortcuts](#keyboard-shortcuts)
+- [Architecture](#architecture)
+- [Privacy and Security](#privacy-and-security)
+- [Limitations](#limitations)
+- [Building](#building)
+- [Licence](#licence)
+- [Developer](#developer)
 
-| | Windows | Linux | macOS |
-| --- | :---: | :---: | :---: |
-| Blocks ads and trackers by address | ✓ | ✓ | ✓ |
-| Stops pages that swap your tab for an ad | ✓ | ✓ | ✓ |
-| Tries HTTPS first and warns when a site has none | ✓ | ✓ | ✓ |
-| Asks before a site uses your camera or microphone | ✓ | ✓ | ✓ |
+---
+
+## Overview
+
+**ViewZero** is a small browser written in Rust. It uses the web engine of your system instead of bringing its own, so it stays light.
+
+It focuses on three things: performance, privacy and low use of resources. On our test PC the Windows home screen opened in 0.2 seconds and used 3.4 MB of memory. The web engine starts when you need it, and tabs you leave alone go to sleep.
+
+---
+
+## Project Details
+
+| Property | Description |
+|---|---|
+| Project | ViewZero |
+| Developer and Publisher | Murat Mehmeti |
+| Type | Web browser |
+| Programming Language | Rust |
+| Platforms | Windows, Linux, macOS |
+| Setup Size | 6.3 MB on Windows |
+| Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules |
+| Updates | From GitHub, after asking you (Windows) |
+| Licence | Source available |
+| Status | Early version |
+
+---
+
+## Features
+
+| Feature | Description |
+|---|---|
+| Ad and Tracker Blocking | Blocks known ad and tracking addresses |
+| Tab Protection | Stops a page from turning your tab into an ad |
+| HTTPS First | Tries the secure address first and warns when a site has none |
+| Site Permissions | Asks before a site uses your camera or microphone |
+| Torrents | Asks what to do with a magnet link, and can download it |
+| Private Windows | Keep no history |
+| Screenshots | Saves the page as a picture |
+| Page Recording | Records the page as a video |
+| Sleeping Tabs | Frees memory from tabs you do not use |
+| Bookmarks and History | Kept on your PC only |
+
+---
+
+## Platform Support
+
+| Feature | Windows | Linux | macOS |
+|---|:---:|:---:|:---:|
+| Blocking by address | ✓ | ✓ | ✓ |
+| Tab protection | ✓ | ✓ | ✓ |
+| HTTPS first | ✓ | ✓ | ✓ |
+| Camera and microphone questions | ✓ | ✓ | ✓ |
 | Private windows | ✓ | ✓ | ✓ |
-| Screenshots and page recording | ✓ | ✓ ¹ | ✓ ² |
-| Bookmarks, and reopening closed tabs | ✓ | ✓ | ✓ |
-| Full EasyList and EasyPrivacy, updated automatically | ✓ | | |
-| Torrents: click a magnet link and choose | ✓ | | |
-| Downloads, with pause and resume | ✓ | | |
-| Updates itself after asking you | ✓ | | |
+| Bookmarks and reopening tabs | ✓ | ✓ | ✓ |
+| Screenshots | ✓ | ✓ | ✓ |
+| Page recording | ✓ | Without sound | macOS 15 or newer |
+| Full EasyList and EasyPrivacy | ✓ | | |
+| Downloads | ✓ | | |
+| Torrents | ✓ | | |
+| Updates inside the browser | ✓ | | |
 
-¹ Recordings have no sound. ² Recording needs macOS 15.
+---
+
+## Installation
+
+| System | File | How |
+|---|---|---|
+| Windows 10 and 11 (x64) | `ViewZero-Setup.exe` | Run it |
+| Ubuntu 22.04+, Debian 12+ (x64) | `viewzero_…_amd64.deb` | `sudo apt install ./viewzero_*_amd64.deb` |
+| macOS 12.3+ (Apple and Intel) | `ViewZero_…_mac.zip` | Unzip it and move ViewZero to Applications |
+
+All files are on the [releases page](https://github.com/infinite667/ViewZero/releases/latest). `SHA256SUMS.txt` lists their checksums.
+
+ViewZero is not signed yet:
+
+- **Windows** may show a SmartScreen warning.
+- **macOS** blocks the first start. Allow it under System Settings, Privacy & Security, Open Anyway.
+
+---
+
+## Torrents
 
 <div align="center">
 <img src="docs/torrent.png" width="460" alt="ViewZero asks whether to download a torrent">
 </div>
 
-## Install
+1. Click a magnet link, or download a `.torrent` file.
+2. Choose **Yes** to download it with ViewZero. The files go to your Downloads folder.
+3. Choose **No** to open it in another torrent app, if you have one.
 
-| System | File | How |
-| --- | --- | --- |
-| Windows 10 and 11 (x64) | `ViewZero-Setup.exe` | Run it. |
-| Ubuntu 22.04+, Debian 12+ (x64) | `viewzero_…_amd64.deb` | `sudo apt install ./viewzero_*_amd64.deb` |
-| macOS 12.3+ (Apple and Intel) | `ViewZero_…_mac.zip` | Unzip it and move ViewZero to Applications. |
+The Torrents page shows the progress. You can pause a torrent, cancel it, or resume it after closing ViewZero.
 
-All files are on the [releases page](https://github.com/infinite667/ViewZero/releases/latest), with their checksums in `SHA256SUMS.txt`.
+Others who share a torrent can see your IP address, as with every torrent app. ViewZero does not upload, so some torrents may be slower. Only download what you are allowed to.
 
-ViewZero is not signed yet. Windows may show a SmartScreen warning. macOS blocks the first start: allow it under System Settings, Privacy & Security, Open Anyway.
+---
 
-## Shortcuts
+## Keyboard Shortcuts
 
 These are for Windows.
 
-| | |
-| --- | --- |
-| **Ctrl+L** | Address or search |
-| **Ctrl+T**, **Ctrl+W**, **Ctrl+Shift+T** | New tab, close tab, reopen tab |
-| **Ctrl+N**, **Ctrl+Shift+N** | New window, private window |
-| **Ctrl+J**, **Ctrl+H**, **Ctrl+Shift+B** | Downloads, history, bookmarks |
-| **Ctrl+D** | Bookmark this page |
-| **Ctrl+Shift+S**, **Ctrl+Shift+E** | Screenshot, start or stop recording |
-| **Ctrl+F**, **Ctrl+P**, **F11** | Find, print, full screen |
-| **Ctrl+U**, **Ctrl+Shift+J**, **F12** | Page source, console, developer tools |
-| **Ctrl+comma**, **Ctrl+Shift+Delete** | Settings, clear browsing data |
+| Action | Shortcut |
+|---|---|
+| Address or search | Ctrl+L |
+| New tab, close tab, reopen tab | Ctrl+T, Ctrl+W, Ctrl+Shift+T |
+| New window, private window | Ctrl+N, Ctrl+Shift+N |
+| Downloads, history, bookmarks | Ctrl+J, Ctrl+H, Ctrl+Shift+B |
+| Bookmark this page | Ctrl+D |
+| Screenshot, start or stop recording | Ctrl+Shift+S, Ctrl+Shift+E |
+| Find, print, full screen | Ctrl+F, Ctrl+P, F11 |
+| Page source, console, developer tools | Ctrl+U, Ctrl+Shift+J, F12 |
+| Settings, clear browsing data | Ctrl+comma, Ctrl+Shift+Delete |
 
-## Good to know
+---
 
-ViewZero is an early version. For sensitive work, use a browser with a longer record until ViewZero has had more testing and review. [Details](docs/DETAILS.md) explains how each part behaves, what is stored on your PC, and how to build it.
+## Architecture
+
+| Layer | Windows | Linux | macOS |
+|---|---|---|---|
+| Interface | Win32 and GDI+ | GTK 3 | AppKit |
+| Web Engine | Microsoft WebView2 | WebKitGTK | WebKit |
+| Ad Blocking | adblock-rust | WebKit content rules | WebKit content rules |
+| Torrents | librqbit, in a program of its own | | |
+
+---
+
+## Privacy and Security
+
+- ViewZero has no account and sends no data about you to its developer.
+- History and bookmarks stay on your PC. They are not encrypted.
+- Permissions last until the window closes.
+- An update installs only after you agree, and only if the file matches the checksum on GitHub.
+- A torrent never overwrites your files, and unsafe file names are refused.
+
+---
+
+## Limitations
+
+- ViewZero is an early version. For sensitive work, use a browser with a longer record.
+- Some ads can still appear, above all those that come from the site itself.
+- The Linux and macOS versions have fewer features and do not update themselves.
+- The files are not signed yet.
+
+---
+
+## Building
+
+[Details](docs/DETAILS.md) explains how to build and test ViewZero, and how each part behaves.
+
+---
 
 ## Licence
 
 You can read the code and use the official releases for free. You may not copy the code, build on it or share your own version without permission. See the [licence](LICENSE).
 
-ViewZero uses open source parts with their own licences, listed in [NOTICE.txt](NOTICE.txt) and [torrent/LICENSES.txt](torrent/LICENSES.txt).
+ViewZero uses open source parts with their own licences. They are listed in [NOTICE.txt](NOTICE.txt) and [torrent/LICENSES.txt](torrent/LICENSES.txt).
+
+---
+
+## Developer
+
+<div align="center">
+
+### Murat Mehmeti
+
+[![GitHub](https://img.shields.io/badge/GITHUB-INFINITE667-181717?style=for-the-badge&logo=github&logoColor=white&labelColor=555555)](https://github.com/infinite667)
+
+</div>

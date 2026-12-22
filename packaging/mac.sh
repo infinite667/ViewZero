@@ -33,6 +33,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>ViewZero</string>
 <key>CFBundleIdentifier</key><string>app.viewzero.browser</string>
 <key>CFBundleIconFile</key><string>ViewZero</string>
+<key>NSHumanReadableCopyright</key><string>Copyright (c) 2026 Murat Mehmeti</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>

@@ -82,6 +82,7 @@ pub fn clear_web() {
                     if result.is_ok() {
                         store::clear("history");
                         store::clear("downloads");
+                        store::clear("finished");
                         store::clear("session");
                         store::set_restore_off();
                     }

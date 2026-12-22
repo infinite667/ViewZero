@@ -22,11 +22,12 @@ pub enum Page {
     History,
     Bookmarks,
     Downloads,
+    Torrents,
     Keys,
     About,
     Tabs,
 }
-const NAV: [(Page, u16, &str, &str); 10] = [
+const NAV: [(Page, u16, &str, &str); 11] = [
     (
         Appearance,
         0xe771,
@@ -51,6 +52,12 @@ const NAV: [(Page, u16, &str, &str); 10] = [
         0xe896,
         "Downloads",
         "Transfer progress and saved files",
+    ),
+    (
+        Torrents,
+        0xe968,
+        "Torrents",
+        "Torrent progress and finished torrents",
     ),
     (History, 0xe81c, "History", "Recently visited pages"),
     (Bookmarks, 0xe734, "Bookmarks", "Saved sites"),
@@ -134,6 +141,7 @@ pub fn init() {
 fn items(p: Page) -> Vec<Vec<String>> {
     match p {
         Downloads => store::rows("downloads"),
+        Torrents => store::rows("finished"),
         Bookmarks => store::rows("bookmarks"),
         History => store::rows("history"),
         _ => vec![],
@@ -148,7 +156,7 @@ unsafe fn screen(at: POINT) -> RECT {
     GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut info);
     info.rcWork
 }
-const MENU_HEIGHT: i32 = 620;
+const MENU_HEIGHT: i32 = 653;
 pub fn context(entries: Vec<site::Entry>, mut at: POINT) {
     unsafe {
         let tall: i32 = entries
@@ -218,7 +226,7 @@ unsafe fn show(p: Page, pos: POINT, w: i32, h: i32, entries: Vec<site::Entry>) {
         let win = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             windows::core::w!("ViewZeroPanel").0,
-            windows::core::w!("ViewZero • Darkus").0,
+            windows::core::w!("ViewZero").0,
             WS_POPUP,
             pos.x,
             pos.y,
@@ -381,7 +389,8 @@ fn click(c: Click) {
         Click::Clear(kind) => {
             hide();
             if api::ask(&format!(
-                "Clear the ViewZero {kind} list? This does not remove files from disk."
+                "Clear the ViewZero {} list? This does not remove files from disk.",
+                if kind == "finished" { "torrents" } else { kind }
             )) {
                 store::clear(kind);
             }
@@ -428,7 +437,7 @@ fn click(c: Click) {
         Click::Transfer(i, cancel) => api::control(i, cancel),
         Click::TorrentHere => {
             torrent::accept();
-            open(Downloads);
+            open(Torrents);
         }
         Click::TorrentNo => {
             torrent::refuse();
@@ -504,11 +513,11 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_TIMER => {
             if UI.with_borrow_mut(|s| {
-                if s.page == Downloads && s.stamp.is_some_and(|t| t.elapsed().as_secs() >= 2) {
-                    s.items = items(Downloads);
+                if matches!(s.page, Downloads | Torrents) && s.stamp.is_some_and(|t| t.elapsed().as_secs() >= 2) {
+                    s.items = items(s.page);
                     s.stamp = Some(Instant::now());
                 }
-                matches!(s.page, Downloads | Shield | Performance | Protection)
+                matches!(s.page, Downloads | Torrents | Shield | Performance | Protection)
             }) {
                 refresh();
             }
@@ -576,7 +585,7 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_CHAR => {
             UI.with_borrow_mut(|s| {
-                if matches!(s.page, History | Bookmarks | Downloads) {
+                if matches!(s.page, History | Bookmarks | Downloads | Torrents) {
                     if w == 8 {
                         s.filter.pop();
                     } else if let Some(ch) = char::from_u32(w as u32) {
@@ -816,6 +825,7 @@ impl Draw<'_> {
         self.line(0xe81c, "History", "Ctrl+H", Tool(72));
         self.line(0xe734, "Bookmarks", "Ctrl+Shift+B", Tool(66));
         self.line(0xe896, "Downloads", "Ctrl+J", Tool(74));
+        self.line(0xe968, "Torrents", "", Click::Page(Torrents));
         self.line(0xe8a9, "Open tabs", "", Click::Page(Tabs));
         self.line(0xea18, "Shields", "", Click::Page(Protection));
         self.separator();
@@ -1044,7 +1054,7 @@ impl Draw<'_> {
             WHITE,
             false,
         );
-        let step = ((self.h - 101) / 10).clamp(25, 43);
+        let step = ((self.h - 101) / NAV.len() as i32).clamp(25, 43);
         for (i, (p, icon, title, _)) in NAV.iter().enumerate() {
             let y = 60 + i as i32 * step;
             let hot = self.hit(rect(17, y, side - 14, step - 2), Click::Page(*p));
@@ -1295,7 +1305,7 @@ impl Draw<'_> {
                 self.info("DNS resolution is managed by the operating system and WebView2.");
                 self.info("Private windows skip saved history and download records.");
             }
-            Downloads | History | Bookmarks => self.library(),
+            Downloads | Torrents | History | Bookmarks => self.library(),
             Tabs => {
                 for (i, label) in SCREEN.with_borrow(|s| s.labels.clone()).iter().enumerate() {
                     let active = SCREEN.with_borrow(|s| s.at == i);
@@ -1429,9 +1439,10 @@ impl Draw<'_> {
     }
     unsafe fn library(&mut self) {
         let (x, w) = (self.x, self.w);
-        let download = self.s.page == Downloads;
+        let download = matches!(self.s.page, Downloads | Torrents);
         let kind = match self.s.page {
             Downloads => "downloads",
+            Torrents => "finished",
             History => "history",
             _ => "bookmarks",
         };
@@ -1443,7 +1454,8 @@ impl Draw<'_> {
                 false,
             );
             self.y += 43;
-            for job in api::progress() {
+            let torrents = self.s.page == Torrents;
+            for job in if torrents { vec![] } else { api::progress() } {
                 self.transfer(
                     (&job.file, &job.detail, job.percent),
                     (
@@ -1453,7 +1465,7 @@ impl Draw<'_> {
                     ("Cancel", Click::Transfer(job.index, true)),
                 );
             }
-            for t in torrent::rows() {
+            for t in if torrents { torrent::rows() } else { vec![] } {
                 self.transfer(
                     (&t.name, &t.detail(), t.percent()),
                     (t.button(), Click::TorrentPress(t.key)),
@@ -1562,6 +1574,7 @@ fn render_panels() {
             ("menu", Menu, 322, 566),
             ("shield", Shield, 394, 490),
             ("downloads", Downloads, 1000, 600),
+            ("torrents", Torrents, 1000, 600),
         ] {
             let bmp = CreateCompatibleBitmap(dc, w, h);
             let mem = CreateCompatibleDC(dc);

@@ -166,7 +166,37 @@ pub fn rows(kind: &str) -> Rows {
     if private() {
         return vec![];
     }
-    query(&format!("SELECT id,value,datetime(added,'unixepoch','localtime') FROM library WHERE kind={} ORDER BY id DESC",quote(kind)))
+    let mut rows = query(&format!(
+        "SELECT id,value,added FROM library WHERE kind={} ORDER BY id DESC",
+        quote(kind)
+    ));
+    for r in &mut rows {
+        r[2] = r[2].parse().ok().and_then(local).unwrap_or_default();
+    }
+    rows
+}
+// The database that comes with Windows cannot give the local time, so Windows itself does.
+fn local(seconds: u64) -> Option<String> {
+    use windows_sys::Win32::{
+        Foundation::{FILETIME, SYSTEMTIME},
+        System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime},
+    };
+    let ticks = seconds.checked_add(11_644_473_600)?.checked_mul(10_000_000)?;
+    let file = FILETIME {
+        dwLowDateTime: ticks as u32,
+        dwHighDateTime: (ticks >> 32) as u32,
+    };
+    unsafe {
+        let (mut utc, mut t): (SYSTEMTIME, SYSTEMTIME) = std::mem::zeroed();
+        (FileTimeToSystemTime(&file, &mut utc) != 0
+            && SystemTimeToTzSpecificLocalTime(null(), &utc, &mut t) != 0)
+            .then(|| {
+                format!(
+                    "{}-{:02}-{:02} {:02}:{:02}",
+                    t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute
+                )
+            })
+    }
 }
 pub fn contains(kind: &str, url: &str) -> bool {
     !query(&format!(
@@ -210,6 +240,16 @@ pub fn clear(kind: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dates_are_readable() {
+        // Noon in London, so the day is the same in nearly every time zone.
+        let date = local(1_797_940_800).unwrap();
+        assert!(date.starts_with("2026-12-2") && date.len() == 16, "{date}");
+        record("bookmarks", "https://dates.example/");
+        let row = &rows("bookmarks")[0];
+        assert_eq!(row[2].len(), 16, "{row:?}");
+        bookmark("https://dates.example/");
+    }
     #[test]
     fn private_windows_inherit_settings() {
         let file = std::env::temp_dir().join(format!("vz-prefs-{}.db", std::process::id()));
