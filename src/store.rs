@@ -129,6 +129,7 @@ pub fn pref(name: &str) -> bool {
             "warm"
                 | "clock"
                 | "updates"
+                | "app_updates"
                 | "cosmetic"
                 | "sleep"
                 | "history"

@@ -86,6 +86,12 @@ pub fn matches(uri: &str, origin: &str, kind: &str, method: &str) -> bool {
         .check_network_request(&req)
         .should_block()
 }
+// A new window is unwanted when a pop-up rule names it, or when its whole host is blocked.
+pub fn popup(uri: &str, origin: &str) -> bool {
+    let root = url::Url::parse(uri).ok().and_then(|u| u.join("/").ok());
+    matches(uri, origin, "popup", "GET")
+        || root.is_some_and(|u| matches(u.as_str(), origin, "other", "GET"))
+}
 pub fn selectors(uri: &str, classes: &[String], ids: &[String]) -> Vec<String> {
     let lock = rules().read().unwrap();
     let res = lock.engine.url_cosmetic_resources(uri);
@@ -137,6 +143,7 @@ fn prepare(a: String, b: String) -> Option<Rules> {
     let mut set = FilterSet::new(false);
     set.add_filter_list(a, Default::default());
     set.add_filter_list(b, Default::default());
+    set.add_filter_list(include_str!("../assets/extra.txt").into(), Default::default());
     let engine = Engine::new_with_filter_set(set);
     for (url, block) in [
         ("https://ads.doubleclick.net/pagead/ad.js", true),
@@ -189,9 +196,20 @@ impl Drop for Net {
     }
 }
 unsafe fn fetch(route: &str) -> Option<String> {
+    String::from_utf8(download("easylist.to", 443, route, false, MAX, &|_| {})?).ok()
+}
+// Any port but 443 is a plain connection, for local tests.
+pub unsafe fn download(
+    host: &str,
+    port: u16,
+    route: &str,
+    redirects: bool,
+    most: usize,
+    progress: &dyn Fn(usize),
+) -> Option<Vec<u8>> {
     let start = Instant::now();
     let s = Net(WinHttpOpen(
-        wide("ViewZero/0.4 Lists").as_ptr(),
+        wide("ViewZero/0.4").as_ptr(),
         WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
         null(),
         null(),
@@ -207,7 +225,7 @@ unsafe fn fetch(route: &str) -> Option<String> {
         (&protocols as *const u32).cast(),
         4,
     );
-    let c = Net(WinHttpConnect(s.0, wide("easylist.to").as_ptr(), 443, 0));
+    let c = Net(WinHttpConnect(s.0, wide(host).as_ptr(), port, 0));
     if c.0.is_null() {
         return None;
     }
@@ -218,10 +236,12 @@ unsafe fn fetch(route: &str) -> Option<String> {
         null(),
         null(),
         null(),
-        WINHTTP_FLAG_SECURE,
+        if port == 443 { WINHTTP_FLAG_SECURE } else { 0 },
     ));
-    let disable =
-        WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_AUTHENTICATION;
+    // Windows never follows a redirect from HTTPS to HTTP.
+    let disable = WINHTTP_DISABLE_COOKIES
+        | WINHTTP_DISABLE_AUTHENTICATION
+        | if redirects { 0 } else { WINHTTP_DISABLE_REDIRECTS };
     if r.0.is_null()
         || WinHttpSetOption(
             r.0,
@@ -251,9 +271,9 @@ unsafe fn fetch(route: &str) -> Option<String> {
     let mut buf = [0u8; 32768];
     loop {
         let mut n = 0;
-        if start.elapsed().as_secs() > 80
+        if start.elapsed().as_secs() > if redirects { 900 } else { 80 }
             || WinHttpReadData(r.0, buf.as_mut_ptr().cast(), 32768, &mut n) == 0
-            || bytes.len() + n as usize > MAX
+            || bytes.len() + n as usize > most
         {
             return None;
         }
@@ -261,8 +281,9 @@ unsafe fn fetch(route: &str) -> Option<String> {
             break;
         }
         bytes.extend_from_slice(&buf[..n as usize]);
+        progress(bytes.len());
     }
-    String::from_utf8(bytes).ok()
+    Some(bytes)
 }
 fn refresh(path: &PathBuf) -> Option<&'static str> {
     let a = unsafe { fetch("/easylist/easylist.txt").or_else(|| fetch("/easylist/easylist.txt")) }
@@ -331,6 +352,15 @@ mod tests {
     use super::*;
     #[test]
     fn bundled_filters() {
+        let ads = "https://ads.tiktok.com/i18n/x.js";
+        assert!(matches(ads, "https://example.org/", "script", "GET"));
+        assert!(!matches(ads, "https://ads.tiktok.com/", "script", "GET"));
+        assert!(!matches("https://www.tiktok.com/embed.js", "https://example.org/", "script", "GET"));
+        let site = "https://1337x.to/search/a/1/";
+        assert!(popup("https://adspredictiv.com/x", "https://example.org/"));
+        assert!(popup("https://unknown-advert.example/", site));
+        assert!(!popup("https://1337x.to/torrent/1/", site));
+        assert!(!popup("https://accounts.google.com/", "https://example.org/"));
         let t = Instant::now();
         rules();
         eprintln!("Filter startup {:?}", t.elapsed());

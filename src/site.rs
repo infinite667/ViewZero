@@ -1,11 +1,16 @@
 // Behaviour that a site can trigger: popups, permissions, full screen, crashes and
 // upgrades to HTTPS. Handlers only queue work. Dialogs open from the message loop.
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    time::Instant,
+};
 use windows_sys::Win32::{System::DataExchange::COPYDATASTRUCT, UI::Shell::ShellExecuteW};
 
 pub struct Popup {
     pub url: String,
+    from: String,
     args: ICoreWebView2NewWindowRequestedEventArgs,
     deferral: ICoreWebView2Deferral,
 }
@@ -35,26 +40,33 @@ thread_local! {
     static KEY_FULL: Cell<bool> = const { Cell::new(false) };
     static FULL: Cell<bool> = const { Cell::new(false) };
     static PLACE: Cell<Option<WINDOWPLACEMENT>> = const { Cell::new(None) };
+    static CHOSEN: Cell<Option<Instant>> = const { Cell::new(None) };
+    static MENU: RefCell<Option<Context>> = const { RefCell::new(None) };
     static NOTICE: Cell<HWND> = const { Cell::new(null_mut()) };
 }
 pub const PROMPT: u32 = WM_APP + 6;
 pub const UPGRADE: u32 = WM_APP + 7;
 pub const SCREEN_MODE: u32 = WM_APP + 8;
 pub const ENGINE_LOST: u32 = WM_APP + 9;
+pub const BLOCKED: u32 = WM_APP + 11;
+pub const CONTEXT: u32 = WM_APP + 12;
 pub const NOTICE_TIMER: usize = 4;
 
 // Popups keep their link to the page that opened them. Sign-in windows depend on it.
 pub fn expect(id: u64, popup: Popup) {
     POPUPS.with_borrow_mut(|p| p.push((id, popup)));
 }
-pub fn attach(id: u64, web: Option<&ICoreWebView2>) {
+pub fn attach(id: u64, view: Option<&View>) {
     let popup = POPUPS.with_borrow_mut(|p| {
         p.iter()
             .position(|(n, _)| *n == id)
             .map(|i| p.swap_remove(i).1)
     });
     if let Some(p) = popup {
-        unsafe { p.finish(web) }
+        if let Some(v) = view {
+            v.shield.opened_by(&p.from);
+        }
+        unsafe { p.finish(view.map(|v| &v.web)) }
     }
 }
 fn ask_kind(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
@@ -349,12 +361,13 @@ pub fn end_notice() {
         }
     }
 }
-pub unsafe fn install(web: &ICoreWebView2, id: u64) -> WinResult<()> {
+pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinResult<()> {
     let mut token = 0;
     menu(web)?;
     reset_saved(&web.cast::<ICoreWebView2_13>()?.Profile()?);
+    let shield = shield.clone();
     web.add_NewWindowRequested(
-        &NewWindowRequestedEventHandler::create(Box::new(|_, a| {
+        &NewWindowRequestedEventHandler::create(Box::new(move |_, a| {
             let Some(a) = a else { return Ok(()) };
             let mut user = windows::core::BOOL::default();
             a.IsUserInitiated(&mut user)?;
@@ -369,9 +382,21 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64) -> WinResult<()> {
             } else {
                 url
             };
+            // "Open link in new tab" from the menu is a clear wish, so no rule applies to it.
+            let chosen = CHOSEN.take().is_some_and(|t| t.elapsed().as_secs() < 2);
+            let from = shield.address();
+            if !chosen && shield.enabled() {
+                if lists::popup(&url, &from) {
+                    shield.note(&url, "popup");
+                    PostMessageW(hwnd(), BLOCKED, 0, 0);
+                    return a.SetHandled(true);
+                }
+                shield.opened.set(Some(Instant::now()));
+            }
             let deferral = a.GetDeferral()?;
             post(Event::Popup(Popup {
                 url,
+                from,
                 args: a,
                 deferral,
             }));
@@ -494,85 +519,183 @@ pub fn refused(http: i32) -> &'static str {
 }
 // The engine supplies back, forward, refresh, copy, spelling and link items for the spot
 // that was clicked. ViewZero adds its own page items after them.
+// ---- Right-click menu. The engine says what belongs in it, and ViewZero draws it.
+#[derive(Clone)]
+pub enum Pick {
+    Engine(i32),
+    Tool(u32),
+    More(Vec<Entry>),
+}
+#[derive(Clone)]
+pub enum Entry {
+    Line,
+    Item {
+        label: String,
+        key: String,
+        icon: u16,
+        enabled: bool,
+        pick: Pick,
+    },
+}
+struct Context {
+    entries: Vec<Entry>,
+    at: POINT,
+    args: ICoreWebView2ContextMenuRequestedEventArgs,
+    deferral: ICoreWebView2Deferral,
+}
+fn icon(name: &str) -> u16 {
+    match name {
+        "back" => 0xe72b,
+        "forward" => 0xe72a,
+        "reload" => 0xe72c,
+        "saveAs" | "saveImageAs" | "saveLinkAs" | "saveMediaAs" => 0xe74e,
+        "print" => 0xe749,
+        "cut" => 0xe8c6,
+        "copy" | "copyImage" => 0xe8c8,
+        "paste" | "pasteAndMatchStyle" => 0xe77f,
+        "undo" => 0xe7a7,
+        "redo" => 0xe7a6,
+        "selectAll" => 0xe8b3,
+        "openLinkInNewWindow" => 0xe8a7,
+        "copyLinkLocation" | "copyImageLocation" | "copyVideoLocation" => 0xe71b,
+        "inspectElement" => 0xec7a,
+        _ => 0,
+    }
+}
+unsafe fn entries(list: &ICoreWebView2ContextMenuItemCollection, top: bool) -> WinResult<Vec<Entry>> {
+    let mut out = vec![];
+    let mut n = 0;
+    list.Count(&mut n)?;
+    for i in 0..n {
+        let item = list.GetValueAtIndex(i)?;
+        let (mut name, mut label, mut key) = (PWSTR::null(), PWSTR::null(), PWSTR::null());
+        item.Name(&mut name)?;
+        item.Label(&mut label)?;
+        item.ShortcutKeyDescription(&mut key)?;
+        let (name, label, key) = (take_pwstr(name), take_pwstr(label), take_pwstr(key));
+        let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default();
+        item.Kind(&mut kind)?;
+        // This submenu holds the engine maker's own tools.
+        if name == "moreTools" {
+            continue;
+        }
+        if name == "inspectElement" && top {
+            page_tools(&mut out);
+        }
+        if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR {
+            out.push(Entry::Line);
+            continue;
+        }
+        let (mut enabled, mut checked): (windows::core::BOOL, windows::core::BOOL) = Default::default();
+        item.IsEnabled(&mut enabled)?;
+        item.IsChecked(&mut checked)?;
+        let pick = if kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SUBMENU {
+            Pick::More(entries(&item.Children()?, false)?)
+        } else {
+            let mut id = 0;
+            item.CommandId(&mut id)?;
+            Pick::Engine(id)
+        };
+        out.push(Entry::Item {
+            // ViewZero opens it in a tab.
+            label: if name == "openLinkInNewWindow" {
+                "Open link in new tab".into()
+            } else {
+                // "&" marks a letter for the keyboard, and "&&" is a real one.
+                label.replace("&&", "\0").replace('&', "").replace('\0', "&")
+            },
+            key: if matches!(pick, Pick::More(_)) {
+                "›".into()
+            } else {
+                key.replace(" arrow", "")
+            },
+            icon: if checked.as_bool() { 0xe73e } else { icon(&name) },
+            enabled: enabled.as_bool(),
+            pick,
+        });
+    }
+    // No line at an end, and never two together.
+    out.dedup_by(|a, b| matches!((a, b), (Entry::Line, Entry::Line)));
+    if matches!(out.first(), Some(Entry::Line)) {
+        out.remove(0);
+    }
+    if matches!(out.last(), Some(Entry::Line)) {
+        out.pop();
+    }
+    Ok(out)
+}
+fn page_tools(out: &mut Vec<Entry>) {
+    let url = actions::address();
+    if !allowed(&url) {
+        return;
+    }
+    let saved = !private() && store::contains("bookmarks", &url);
+    let bookmark = if saved { "Remove bookmark" } else { "Bookmark this page" };
+    for (label, key, icon, tool) in [
+        (bookmark, "Ctrl+D", if saved { 0xe735 } else { 0xe734 }, 68),
+        ("View page source", "Ctrl+U", 0xe943, VIEW_SOURCE),
+        ("Open console", "Ctrl+Shift+J", 0xe756, CONSOLE),
+    ] {
+        if tool == 68 && private() {
+            continue;
+        }
+        out.push(Entry::Item {
+            label: label.into(),
+            key: key.into(),
+            icon,
+            enabled: true,
+            pick: Pick::Tool(tool),
+        });
+    }
+}
 unsafe fn menu(web: &ICoreWebView2) -> WinResult<()> {
-    let env = web
-        .cast::<ICoreWebView2_2>()?
-        .Environment()?
-        .cast::<ICoreWebView2Environment9>()?;
     let mut token = 0;
     web.cast::<ICoreWebView2_11>()?.add_ContextMenuRequested(
         &ContextMenuRequestedEventHandler::create(Box::new(move |_, a| {
-            let Some(a) = a else { return Ok(()) };
-            let items = a.MenuItems()?;
-            let mut n = 0;
-            items.Count(&mut n)?;
-            let mut inspect = n;
-            let mut more = None;
-            for i in (0..n).rev() {
-                let mut name = PWSTR::null();
-                items.GetValueAtIndex(i)?.Name(&mut name)?;
-                let name = take_pwstr(name);
-                #[cfg(debug_assertions)]
-                eprintln!("menu item {name}");
-                match name.as_str() {
-                    "inspectElement" => inspect = i,
-                    "moreTools" => more = Some(i),
-                    _ => {}
-                }
-            }
-            // This submenu holds the engine maker's own tools. Drop it and one divider.
-            if let Some(i) = more {
-                items.RemoveValueAtIndex(i)?;
-                let mut kind = COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND::default();
-                if i > 0 {
-                    items.GetValueAtIndex(i - 1)?.Kind(&mut kind)?;
-                }
-                let divider = kind == COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_SEPARATOR;
-                if divider {
-                    items.RemoveValueAtIndex(i - 1)?;
-                }
-                if inspect > i {
-                    inspect -= 1 + divider as u32;
-                }
-            }
-            let url = actions::address();
-            if !allowed(&url) {
+            let Some(args) = a else { return Ok(()) };
+            let entries = entries(&args.MenuItems()?, true)?;
+            if entries.is_empty() {
                 return Ok(());
             }
-            let saved = store::contains("bookmarks", &url);
-            let bookmark = if saved {
-                "Remove bookmark"
-            } else {
-                "Bookmark this page"
-            };
-            for (label, key) in [
-                (bookmark, 68),
-                ("View page source", VIEW_SOURCE),
-                ("Open console", CONSOLE),
-            ] {
-                if key == 68 && private() {
-                    continue;
-                }
-                let item = env.CreateContextMenuItem(
-                    PCWSTR(wide(label).as_ptr()),
-                    None,
-                    COREWEBVIEW2_CONTEXT_MENU_ITEM_KIND_COMMAND,
-                )?;
-                let mut token = 0;
-                item.add_CustomItemSelected(
-                    &CustomItemSelectedEventHandler::create(Box::new(move |_, _| {
-                        post(Event::Cmd(Command::Utility(key)));
-                        Ok(())
-                    })),
-                    &mut token,
-                )?;
-                items.InsertValueAtIndex(inspect, &item)?;
-                inspect += 1;
-            }
+            let mut at = windows::Win32::Foundation::POINT::default();
+            args.Location(&mut at)?;
+            let deferral = args.GetDeferral()?;
+            args.SetHandled(true)?;
+            close_menu(None);
+            MENU.set(Some(Context {
+                entries,
+                at: POINT { x: at.x, y: at.y },
+                args,
+                deferral,
+            }));
+            PostMessageW(hwnd(), CONTEXT, 0, 0);
             Ok(())
         })),
         &mut token,
     )
+}
+pub fn open_menu() {
+    let menu = MENU.with_borrow(|m| m.as_ref().map(|m| (m.entries.clone(), m.at)));
+    if let Some((entries, mut at)) = menu {
+        if !full() {
+            at.y += px(BAR);
+        }
+        unsafe {
+            ClientToScreen(hwnd(), &mut at);
+        }
+        panel::context(entries, at);
+    }
+}
+// Every request needs an answer, or the page stays without a menu.
+pub fn close_menu(command: Option<i32>) {
+    let Some(m) = MENU.take() else { return };
+    unsafe {
+        if let Some(id) = command {
+            CHOSEN.set(Some(Instant::now()));
+            let _ = m.args.SetSelectedCommandId(id);
+        }
+        let _ = m.deferral.Complete();
+    }
 }
 pub const VIEW_SOURCE: u32 = 21;
 pub const CONSOLE: u32 = 22;

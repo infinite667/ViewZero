@@ -100,6 +100,31 @@ impl Canvas {
         gp::GdipSetSmoothingMode(g, gp::SmoothingModeAntiAlias);
         Self { g, dc }
     }
+    // A JPEG or PNG, cut to a circle.
+    pub(super) unsafe fn portrait(&self, r: RECT, data: &[u8]) {
+        let stream = SHCreateMemStream(data.as_ptr(), data.len() as u32);
+        if stream.is_null() {
+            return;
+        }
+        let stream = IStream::from_raw(stream);
+        let mut photo = null_mut();
+        if gp::GdipLoadImageFromStream(stream.as_raw(), &mut photo) != 0 {
+            return;
+        }
+        let (x, y, size) = (r.left as f32, r.top as f32, (r.right - r.left) as f32);
+        let mut width = 0;
+        gp::GdipGetImageWidth(photo, &mut width);
+        let mut brush = null_mut();
+        if gp::GdipCreateTexture(photo, gp::WrapModeTile, &mut brush) == 0 {
+            let scale = size / width.max(1) as f32;
+            gp::GdipSetInterpolationMode(self.g, gp::InterpolationModeHighQualityBicubic);
+            gp::GdipTranslateTextureTransform(brush, x, y, gp::MatrixOrderPrepend);
+            gp::GdipScaleTextureTransform(brush, scale, scale, gp::MatrixOrderPrepend);
+            gp::GdipFillEllipse(self.g, brush.cast(), x, y, size, size);
+            gp::GdipDeleteBrush(brush.cast());
+        }
+        gp::GdipDisposeImage(photo);
+    }
     pub(super) unsafe fn panel(&self, r: RECT, radius: i32, color: u32) {
         let (x, y, w, h) = (
             r.left as f32,
@@ -589,59 +614,29 @@ impl Screen {
             color,
             true,
         );
+        self.button(&g, rect(w - 138, 47, 31, 32), Run(Utility(83)), 0xe722, 16);
         // While recording, this button shows it and stops it.
+        let r = rect(w - 105, 47, 31, 32);
         if record::active() {
-            let r = rect(w - 283, 47, 31, 32);
             let hot = self.add(r, Run(Utility(69)));
             g.panel(r, 7, if hot { 0xf0476a } else { 0xcc294e });
             g.glyph(r, 0xe71a, 14, WHITE);
         } else {
-            self.button(&g, rect(w - 283, 47, 31, 32), Run(Utility(83)), 0xe722, 16);
+            self.button(&g, r, Run(Utility(69)), 0xe714, 16);
         }
-        self.button(&g, rect(w - 250, 47, 31, 32), Run(Utility(74)), 0xe896, 16);
+        self.button(&g, rect(w - 72, 47, 31, 32), Run(Utility(74)), 0xe896, 16);
         if actions::busy() {
-            g.panel(rect(w - 229, 50, 7, 7), 4, accent());
+            g.panel(rect(w - 51, 50, 7, 7), 4, accent());
         }
-        let memory = rect(w - 217, 47, 69, 32);
-        let hot = self.add(memory, Run(Utility(77)));
-        g.panel(memory, 10, if hot { 0x383246 } else { 0x252331 });
-        let mb = actions::MEMORY.get();
-        text(
-            dc,
-            memory,
-            &if mb == 0 {
-                "RAM".into()
-            } else {
-                format!("{mb} MB")
-            },
-            12,
-            600,
-            0xe1dfec,
-            true,
-        );
-        let hot = self.add(rect(w - 142, 47, 97, 32), Run(WindowMode(true)));
-        g.panel(
-            rect(w - 142, 47, 97, 32),
-            11,
-            if hot {
-                0x523e72
-            } else if private() {
-                0x6742c6
-            } else {
-                0x302541
-            },
-        );
-        g.glyph(rect(w - 138, 47, 30, 32), 0xe890, 15, 0xe5d8ff);
-        text(
-            dc,
-            rect(w - 108, 46, 58, 32),
-            "Private",
-            13,
-            600,
-            0xf0e9ff,
-            true,
-        );
+        if private() {
+            let r = rect(w - 138 - PRIVATE, 47, PRIVATE - 6, 32);
+            g.panel(r, 11, 0x6742c6);
+            text(dc, r, "Private", 13, 600, 0xf0e9ff, true);
+        }
         self.button(&g, rect(w - 39, 47, 32, 32), Menu, 0xe700, 16);
+        if update::waiting().is_some() {
+            g.panel(rect(w - 16, 49, 8, 8), 4, accent());
+        }
         if self.home {
             let mid = w / 2;
             let y = center(h);

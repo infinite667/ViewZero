@@ -45,14 +45,44 @@ fn known(id: &GUID) -> Option<PathBuf> {
     }
 }
 fn folder() -> Result<PathBuf, String> {
+    if let Some(dir) = rehearsal() {
+        return Ok(dir);
+    }
     Ok(known(&FOLDERID_LocalAppData)
         .ok_or("Windows did not report your app folder.")?
         .join(r"Programs\ViewZero"))
+}
+// Developer builds can install into a test folder and leave the registry alone.
+fn rehearsal() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
+    return std::env::var_os("VZ_TEST_DIR").map(PathBuf::from);
+    #[cfg(not(debug_assertions))]
+    None
+}
+// The browser starts an update just before it closes. Give it time to let go of its file.
+#[cfg(not(feature = "remover"))]
+fn wait(exe: &Path, report: &dyn Fn(&str)) {
+    for n in 0..600 {
+        let free = match fs::OpenOptions::new().write(true).open(exe) {
+            Ok(_) => true,
+            Err(e) => !matches!(e.raw_os_error(), Some(5 | 32)),
+        };
+        if free {
+            break;
+        }
+        if n == 40 {
+            report("Close every ViewZero window to finish the update…");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
 pub fn installed() -> bool {
     folder().is_ok_and(|f| f.join("ViewZero.exe").exists())
 }
 fn set(path: &str, name: &str, value: &str) -> Result<(), String> {
+    if rehearsal().is_some() {
+        return Ok(());
+    }
     let data = wide(value);
     let code = unsafe {
         RegSetKeyValueW(
@@ -69,6 +99,9 @@ fn set(path: &str, name: &str, value: &str) -> Result<(), String> {
         .ok_or_else(|| format!("Windows refused a registry entry (error {code})."))
 }
 fn number(path: &str, name: &str, value: u32) {
+    if rehearsal().is_some() {
+        return;
+    }
     unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -292,6 +325,9 @@ pub fn install(
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     let exe = dir.join("ViewZero.exe");
     let remover = dir.join("Uninstall.exe");
+    if std::env::args().any(|a| a == "--update") {
+        wait(&exe, report);
+    }
     replace(&exe, &files[0])?;
     replace(&remover, &files[1])?;
     replace(&dir.join("NOTICE.txt"), &files[2])?;
@@ -314,7 +350,7 @@ pub fn install(
     for (name, value) in [
         ("DisplayName", "ViewZero"),
         ("DisplayVersion", VERSION),
-        ("Publisher", "Darkus"),
+        ("Publisher", "Murat Mehmeti"),
         ("DisplayIcon", &exe),
         ("InstallLocation", &dir.to_string_lossy()),
         ("UninstallString", &quoted),

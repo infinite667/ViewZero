@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
 // ViewZero's setup window. The same source, built with the "remover" feature, is the
 // uninstaller. Options: --silent, --no-desktop, --no-menu, --skip-webview2, and
-// --delete-data for the uninstaller.
+// --delete-data for the uninstaller. ViewZero itself starts it with --update.
 mod work;
 use std::{
     cell::RefCell,
@@ -557,6 +557,9 @@ unsafe extern "system" fn procedure(win: HWND, m: u32, w: usize, l: isize) -> is
                 ui.stage = if w == 1 { Stage::Finished } else { Stage::Failed };
                 ui.focus = 0;
             });
+            if w == 1 && !REMOVER && std::env::args().any(|a| a == "--update") {
+                press(win, Item::Go);
+            }
             redraw(win);
         }
         WM_CLOSE => {
@@ -580,7 +583,11 @@ fn main() {
     let (first, second) = if REMOVER {
         (has("--delete-data"), false)
     } else {
-        (!has("--no-desktop"), !has("--no-menu"))
+        {
+        // An update keeps the shortcuts as the person left them.
+        let update = has("--update");
+        (!update && !has("--no-desktop"), !update && !has("--no-menu"))
+    }
     };
     if has("--silent") {
         let ok = perform(first, second, &|_| {}).is_ok();
@@ -643,6 +650,9 @@ fn main() {
         DwmSetWindowAttribute(win, 33, (&corner as *const u32).cast(), 4);
         ShowWindow(win, SW_SHOW);
         SetForegroundWindow(win);
+        if !REMOVER && has("--update") {
+            start(win);
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);

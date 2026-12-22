@@ -64,6 +64,8 @@ mod record;
 mod site;
 #[path = "store.rs"]
 mod store;
+#[path = "update.rs"]
+mod update;
 pub use site::{expect as popup, requested, Popup};
 pub fn utility(key: u32) {
     unsafe {
@@ -78,7 +80,7 @@ pub fn provider() -> &'static str {
     }
 }
 use protection::Shield;
-use std::rc::Rc;
+use std::{rc::Rc, time::Instant};
 #[cfg(test)]
 #[path = "webview_tests.rs"]
 mod integration;
@@ -99,6 +101,8 @@ impl Drop for View {
 }
 impl View {
     pub fn navigate(&self, s: &str) {
+        // The person chose this address, so it cannot be an advert.
+        self.shield.opened.set(None);
         unsafe {
             if self.web.Navigate(PCWSTR(wide(s).as_ptr())).is_err() {
                 post(Event::Failed(self.id));
@@ -115,6 +119,11 @@ impl View {
         }
     }
     pub fn visible(&self, show: bool) {
+        if !show {
+            self.shield.shown_at.set(None);
+        } else if self.shield.shown_at.get().is_none() {
+            self.shield.shown_at.set(Some(Instant::now()));
+        }
         unsafe {
             if show {
                 bounds(&self.ctrl);
@@ -201,7 +210,7 @@ impl View {
             })),
             &mut token,
         )?;
-        site::install(w, id)?;
+        site::install(w, id, &self.shield)?;
         let v = w.cast::<ICoreWebView2_18>()?;
         actions::install(&v)?;
         let shield = self.shield.clone();
@@ -327,7 +336,7 @@ unsafe fn controller(env: &ICoreWebView2Environment, id: u64) {
                     shield: Rc::default(),
                 };
                 if view.configure().is_ok() {
-                    site::attach(id, Some(&view.web));
+                    site::attach(id, Some(&view));
                     post(Event::Ready(id, view));
                     return Ok(());
                 }
@@ -371,6 +380,18 @@ pub fn create(id: u64) {
     PENDING.with_borrow_mut(|p| p.push(id));
     warm();
 }
+// The engine searches the local network for screens to cast to, and calls hide the local
+// address behind a name that is announced there. Both make Windows Firewall ask about public
+// and private networks. Without them, calls leave out the local address altogether.
+fn engine_options() -> ICoreWebView2EnvironmentOptions {
+    let o = CoreWebView2EnvironmentOptions::default();
+    unsafe {
+        o.set_additional_browser_arguments(
+            "--disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns --force-webrtc-ip-handling-policy=default_public_interface_only --webrtc-ip-handling-policy=default_public_interface_only".into(),
+        );
+    }
+    o.into()
+}
 fn warm() {
     if ENV.with_borrow(|e| e.is_some()) || STARTING.replace(true) {
         return;
@@ -391,7 +412,7 @@ fn warm() {
         if CreateCoreWebView2EnvironmentWithOptions(
             PCWSTR::null(),
             PCWSTR(wide(&path.to_string_lossy()).as_ptr()),
-            None,
+            &engine_options(),
             &cb,
         )
         .is_err()
@@ -405,6 +426,7 @@ fn warm() {
 mod darkus;
 use darkus::*;
 const BAR: i32 = 86;
+const PRIVATE: i32 = 88;
 const UNLOAD_AFTER: u64 = 30 * 60;
 const ADDRESS: u32 = 0x101016;
 const FIELD: u32 = 0x191821;
@@ -478,8 +500,10 @@ fn center(h: i32) -> i32 {
     BAR + ((h - BAR) * 26 / 100).max(106)
 }
 fn address_box(w: i32) -> (i32, i32) {
-    let span = (w - 442).min(1050);
-    ((w - 442 - span) / 2 + 153, span)
+    // Private windows show a label beside the buttons.
+    let used = 298 + if private() { PRIVATE } else { 0 };
+    let span = (w - used).min(1050);
+    ((w - used - span) / 2 + 153, span)
 }
 fn layout() {
     let (w, h) = dimensions();
@@ -768,6 +792,17 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 warm();
             }
         }
+        update::CHANGED => {
+            panel::updated();
+            if wp == 1 {
+                if let Some(v) = update::waiting() {
+                    site::tell(&format!("ViewZero {v} is available. Open the menu to install it."));
+                }
+            } else if wp == 2 {
+                update::hand_over();
+            }
+            redraw();
+        }
         WM_TIMER if wp == 1 => {
             lists::start(false);
         }
@@ -777,10 +812,20 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 dispatch(Event::Sweep(std::time::Duration::from_secs(UNLOAD_AFTER)));
             }
         }
+        WM_TIMER if wp == protection::LATER_TIMER => protection::later(),
         WM_TIMER if wp == site::NOTICE_TIMER => site::end_notice(),
         WM_COPYDATA => return site::receive(lp),
         site::PROMPT => site::prompts(),
         site::UPGRADE => site::upgrades(),
+        site::BLOCKED => {
+            site::tell(if wp == 0 {
+                "ViewZero blocked a pop-up ad"
+            } else {
+                "ViewZero stopped an ad from replacing this page"
+            });
+            redraw();
+        }
+        site::CONTEXT => site::open_menu(),
         site::SCREEN_MODE => site::sync_full(),
         site::ENGINE_LOST => {
             ENV.take();
@@ -963,6 +1008,7 @@ pub fn run() {
         if SCREEN.with_borrow(|s| s.home) {
             SetFocus(SEARCH.get());
         }
+        update::check(true);
         actions::metrics();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

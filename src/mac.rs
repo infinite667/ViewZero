@@ -64,12 +64,14 @@ impl View {
         false
     }
     pub fn visible(&self, show: bool) {
+        extra::OPENERS.with_borrow_mut(|o| o.show(self.0 as usize, show));
         unsafe {
             send![self.0,setHidden:Bool::new(!show)];
         }
     }
     pub fn navigate(&self, url: &str) {
         unsafe {
+            extra::OPENERS.with_borrow_mut(|o| o.clear(self.0 as usize));
             extra::load(self.0, url);
         }
     }

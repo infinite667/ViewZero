@@ -10,6 +10,8 @@ const BASE: u32 = 0x14121b;
 pub enum Page {
     #[default]
     Menu,
+    // The right-click menu.
+    Context,
     Shield,
     Appearance,
     Performance,
@@ -54,6 +56,7 @@ const NAV: [(Page, u16, &str, &str); 10] = [
     (Keys, 0xe765, "Shortcuts", "Keyboard controls"),
     (About, 0xe946, "About", "ViewZero for Windows"),
 ];
+const AUTHOR: &str = "https://github.com/infinite667";
 #[derive(Clone)]
 enum Click {
     Hide,
@@ -65,6 +68,8 @@ enum Click {
     Theme(usize),
     Toggle(&'static str),
     Update,
+    CheckApp,
+    Install,
     Visit(String),
     Delete(i64),
     Clear(&'static str),
@@ -72,6 +77,7 @@ enum Click {
     Pause(String),
     Transfer(usize, bool),
     Folder,
+    Pick(usize),
 }
 #[derive(Default)]
 struct Panel {
@@ -83,6 +89,7 @@ struct Panel {
     buttons: Vec<(RECT, Click)>,
     items: Vec<Vec<String>>,
     filter: String,
+    entries: Vec<site::Entry>,
     stamp: Option<Instant>,
 }
 thread_local! {static UI:RefCell<Panel>=RefCell::default();}
@@ -125,12 +132,47 @@ fn items(p: Page) -> Vec<Vec<String>> {
         _ => vec![],
     }
 }
+// The bottom of the usable screen area around a point, and its right edge.
+unsafe fn screen(at: POINT) -> RECT {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut info);
+    info.rcWork
+}
+const MENU_HEIGHT: i32 = 620;
+pub fn context(entries: Vec<site::Entry>, mut at: POINT) {
+    unsafe {
+        let tall: i32 = entries
+            .iter()
+            .map(|e| if matches!(e, site::Entry::Line) { 11 } else { 33 })
+            .sum::<i32>()
+            + 24;
+        let area = screen(at);
+        let (w, h) = (px(322), px(tall).min(area.bottom - area.top));
+        at.x = at.x.min(area.right - w).max(area.left);
+        at.y = at.y.min(area.bottom - h).max(area.top);
+        show(Context, at, w, h, entries);
+    }
+}
+pub fn updated() {
+    if UI.with_borrow(|s| s.page == About) {
+        refresh();
+    }
+}
 pub fn open(p: Page) {
+    if p == About {
+        update::check(false);
+    }
     unsafe {
         hide();
         let (w, h) = dimensions();
-        let (pw, ph) = match p {
-            Menu => (322, (h - BAR - 12).min(599)),
+        let (pw, mut ph) = match p {
+            Menu => (
+                322,
+                MENU_HEIGHT + if update::waiting().is_some() { 44 } else { 0 },
+            ),
             Shield => (394, (h - BAR - 12).min(490)),
             _ => (w - 24, h - BAR - 18),
         };
@@ -143,6 +185,14 @@ pub fn open(p: Page) {
             pos.x = px(x + width - pw);
         }
         ClientToScreen(hwnd(), &mut pos);
+        // The menu may reach past the window, but not past the screen.
+        if p == Menu {
+            ph = ph.min((screen(pos).bottom - pos.y) * 96 / SCALE.get() - 4);
+        }
+        show(p, pos, px(pw), px(ph), vec![]);
+    }
+}
+unsafe fn show(p: Page, pos: POINT, w: i32, h: i32, entries: Vec<site::Entry>) {
         let win = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             windows::core::w!("ViewZeroPanel").0,
@@ -150,34 +200,40 @@ pub fn open(p: Page) {
             WS_POPUP,
             pos.x,
             pos.y,
-            px(pw),
-            px(ph),
+            w,
+            h,
             hwnd(),
             null_mut(),
             GetModuleHandleW(null()),
             null(),
         );
         if win.is_null() {
+            site::close_menu(None);
             return;
         }
         UI.replace(Panel {
             page: p,
             win,
+            entries,
             items: items(p),
             stamp: Some(Instant::now()),
             ..Default::default()
         });
-        for (attr, val) in [(20, 1u32), (33, 2), (34, rgb(0x484057))] {
-            DwmSetWindowAttribute(win, attr, (&val as *const u32).cast(), 4);
+        let mut smooth = false;
+        for (attr, val) in [(20, 1u32), (34, rgb(0x484057)), (33, 2)] {
+            smooth = DwmSetWindowAttribute(win, attr, (&val as *const u32).cast(), 4) == 0;
         }
-        let region = CreateRoundRectRgn(0, 0, px(pw) + 1, px(ph) + 1, px(23), px(23));
-        if SetWindowRgn(win, region, 0) == 0 {
-            DeleteObject(region);
+        // Windows 11 draws smooth corners. A region would cut them into steps, so only
+        // Windows 10 gets one.
+        if !smooth {
+            let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, px(23), px(23));
+            if SetWindowRgn(win, region, 0) == 0 {
+                DeleteObject(region);
+            }
         }
         ShowWindow(win, SW_SHOW);
         SetFocus(win);
         SetTimer(win, 7, 850, None);
-    }
 }
 pub fn tool(key: u32) {
     match key {
@@ -284,6 +340,12 @@ fn click(c: Click) {
             }
         }
         Click::Update => lists::start(true),
+        Click::CheckApp => update::again(),
+        Click::Install => {
+            update::install();
+            // The question closes this page, and the progress shows here.
+            open(About);
+        }
         Click::Visit(url) => {
             hide();
             dispatch(Event::Open(url));
@@ -319,6 +381,28 @@ fn click(c: Click) {
                 }
             }
         }
+        Click::Pick(i) => {
+            let entry = UI.with_borrow(|s| s.entries.get(i).cloned());
+            let Some(site::Entry::Item { pick, .. }) = entry else { return };
+            match pick {
+                site::Pick::Engine(id) => {
+                    site::close_menu(Some(id));
+                    hide();
+                }
+                site::Pick::Tool(key) => {
+                    hide();
+                    tool(key);
+                }
+                site::Pick::More(entries) => unsafe {
+                    let mut r = RECT::default();
+                    GetWindowRect(current(), &mut r);
+                    // The request stays open while its second list replaces the first.
+                    UI.with_borrow_mut(|s| s.page = Menu);
+                    hide();
+                    context(entries, POINT { x: r.left, y: r.top });
+                },
+            }
+        }
         Click::Transfer(i, cancel) => api::control(i, cancel),
         Click::Folder => {
             hide();
@@ -342,11 +426,16 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
             PostMessageW(win, WM_CLOSE, 0, 0);
         }
         WM_DESTROY => {
-            UI.with_borrow_mut(|s| {
+            let context = UI.with_borrow_mut(|s| {
+                let context = s.win == win && s.page == Context;
                 if s.win == win {
                     *s = Panel::default()
                 }
+                context
             });
+            if context {
+                site::close_menu(None);
+            }
         }
         WM_ERASEBKGND => return 1,
         WM_MOUSEMOVE | WM_LBUTTONUP => {
@@ -383,6 +472,43 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
                 matches!(s.page, Downloads | Shield | Performance | Protection)
             }) {
                 refresh();
+            }
+        }
+        WM_KEYDOWN
+            if matches!(w, 13 | 38 | 40)
+                && UI.with_borrow(|s| matches!(s.page, Menu | Context)) =>
+        {
+            let action = UI.with_borrow_mut(|s| {
+                let n = s.buttons.len().max(1);
+                if w == 13 {
+                    return s.hover.and_then(|i| s.buttons.get(i)).map(|b| b.1.clone());
+                }
+                let next = match (s.hover, w) {
+                    (None, 38) => n - 1,
+                    (None, _) => 0,
+                    (Some(i), 38) => (i + n - 1) % n,
+                    (Some(i), _) => (i + 1) % n,
+                };
+                s.hover = Some(next);
+                // Keep the chosen line in view when the menu is taller than the screen.
+                if let Some((r, _)) = s.buttons.get(next) {
+                    let (top, bottom) = (r.top * 96 / SCALE.get(), r.bottom * 96 / SCALE.get());
+                    let h = {
+                        let mut c = RECT::default();
+                        GetClientRect(win, &mut c);
+                        c.bottom * 96 / SCALE.get()
+                    };
+                    if top < 0 {
+                        s.scroll = (s.scroll + top - 12).max(0);
+                    } else if bottom > h {
+                        s.scroll = (s.scroll + bottom - h + 12).min(s.max);
+                    }
+                }
+                None
+            });
+            match action {
+                Some(c) => click(c),
+                None => refresh(),
             }
         }
         WM_MOUSEWHEEL | WM_KEYDOWN => {
@@ -473,6 +599,7 @@ impl Panel {
         d.g.panel(rect(0, 0, w + 2, h + 2), 0, BASE);
         match d.s.page {
             Menu => d.menu(),
+            Context => d.context(),
             Shield => d.shield(),
             _ => d.dashboard(w),
         }
@@ -510,29 +637,53 @@ impl Draw<'_> {
         );
         text(self.dc, r, label, 13, 600, WHITE, true);
     }
+    unsafe fn context(&mut self) {
+        for (i, e) in self.s.entries.clone().into_iter().enumerate() {
+            match e {
+                site::Entry::Line => self.separator(),
+                site::Entry::Item {
+                    label,
+                    key,
+                    icon,
+                    enabled,
+                    ..
+                } => {
+                    let click = enabled.then_some(Click::Pick(i));
+                    self.row(icon, &label, &key, click);
+                }
+            }
+        }
+    }
     unsafe fn line(&mut self, icon: u16, label: &str, key: &str, c: Click) {
+        self.row(icon, label, key, Some(c));
+    }
+    unsafe fn row(&mut self, icon: u16, label: &str, key: &str, c: Option<Click>) {
         let r = rect(self.x, self.y, self.w, 32);
-        if self.hit(r, c) {
+        let on = c.is_some();
+        if c.is_some_and(|c| self.hit(r, c)) {
             self.g.panel(r, 7, 0x30283e);
         }
-        self.g
-            .glyph(rect(self.x + 3, self.y, 32, 32), icon, 15, 0xd1c6ee);
+        if icon != 0 {
+            let color = if on { 0xd1c6ee } else { 0x6d6879 };
+            self.g
+                .glyph(rect(self.x + 3, self.y, 32, 32), icon, 15, color);
+        }
         text(
             self.dc,
-            rect(self.x + 41, self.y, self.w - 123, 31),
+            rect(self.x + 41, self.y, self.w - if key.is_empty() { 45 } else { 138 }, 31),
             label,
             14,
             450,
-            WHITE,
+            if on { WHITE } else { 0x7d778b },
             false,
         );
         text(
             self.dc,
-            rect(self.x + self.w - 92, self.y, 90, 31),
+            rect(self.x + self.w - 95, self.y, 93, 31),
             key,
             12,
             400,
-            MUTED,
+            if on { MUTED } else { 0x6d6879 },
             true,
         );
         self.y += 33;
@@ -544,6 +695,11 @@ impl Draw<'_> {
     }
     unsafe fn menu(&mut self) {
         use Click::{Cmd, Tool};
+        if let Some(v) = update::waiting() {
+            let label = format!("Update to ViewZero {v}");
+            self.line(0xe896, &label, "", Click::Page(About));
+            self.separator();
+        }
         self.line(0xe710, "New tab", "Ctrl+T", Cmd(New));
         self.line(0xe7a7, "Reopen closed tab", "Ctrl+Shift+T", Cmd(Reopen));
         self.line(0xe78b, "New window", "Ctrl+N", Cmd(WindowMode(false)));
@@ -829,7 +985,17 @@ impl Draw<'_> {
                 0x0affffff,
             );
         }
-        self.g.glyph(rect(x + w - 82, y, 70, 87), *icon, 32, WHITE);
+        if self.s.page == About {
+            let hot = self.hit(rect(x + w - 80, y + 10, 66, 66), Click::Visit(AUTHOR.into()));
+            let ring = if hot { WHITE } else { 0x66ffffff };
+            self.g.panel(rect(x + w - 80, y + 10, 66, 66), 33, ring);
+            self.g.portrait(
+                rect(x + w - 77, y + 13, 60, 60),
+                include_bytes!("../assets/author.jpg"),
+            );
+        } else {
+            self.g.glyph(rect(x + w - 82, y, 70, 87), *icon, 32, WHITE);
+        }
         text(
             self.dc,
             rect(x + 22, y + 10, w - 108, 38),
@@ -1069,8 +1235,9 @@ impl Draw<'_> {
                 self.caption(concat!(
                     "ViewZero ",
                     env!("CARGO_PKG_VERSION"),
-                    "   ·   Darkus"
+                    "   ·   Made by Murat Mehmeti"
                 ));
+                self.version();
                 self.info("Built with Rust, Win32, GDI+ and Microsoft Edge WebView2.");
                 self.info("Network and cosmetic filters use Brave's adblock-rust engine.");
                 if !private() {
@@ -1099,6 +1266,65 @@ impl Draw<'_> {
             }
             _ => {}
         }
+    }
+    unsafe fn version(&mut self) {
+        use update::State::*;
+        if private() {
+            self.info("Private windows do not look for updates.");
+            return;
+        }
+        let mb = |r: &update::Release| format!("{:.1} MB from GitHub", r.size as f64 / 1048576.);
+        let (title, about, label, click) = match update::state() {
+            Unknown | Checking => (
+                "Looking for updates…".into(),
+                format!("You have version {}.", update::CURRENT),
+                "Checking…",
+                Click::CheckApp,
+            ),
+            Latest => (
+                "ViewZero is up to date".into(),
+                format!("Version {} is the latest version.", update::CURRENT),
+                "Check again",
+                Click::CheckApp,
+            ),
+            Found(r) => (
+                format!("ViewZero {} is available", r.version),
+                format!("You have version {}  •  {}", update::CURRENT, mb(&r)),
+                "Install",
+                Click::Install,
+            ),
+            Getting(r, 100) => (
+                format!("Installing ViewZero {}", r.version),
+                "ViewZero closes and opens again.".into(),
+                "Installing…",
+                Click::CheckApp,
+            ),
+            Getting(r, n) => (
+                format!("Downloading ViewZero {}", r.version),
+                format!("{n}% of {}", mb(&r)),
+                "Downloading…",
+                Click::CheckApp,
+            ),
+            Failed(Some(r), why) => (
+                format!("ViewZero {} was not installed", r.version),
+                format!("{why} You still have version {}.", update::CURRENT),
+                "Try again",
+                Click::Install,
+            ),
+            Failed(None, why) => (
+                "Could not look for updates".into(),
+                format!("{why} You have version {}.", update::CURRENT),
+                "Try again",
+                Click::CheckApp,
+            ),
+        };
+        let strong = matches!(click, Click::Install);
+        self.option(&title, &about, label, click, strong);
+        self.toggle(
+            "app_updates",
+            "Look for updates at launch",
+            "Asks GitHub for the latest version. Nothing installs without your OK.",
+        );
     }
     unsafe fn library(&mut self) {
         let (x, w) = (self.x, self.w);
@@ -1257,6 +1483,7 @@ fn render_panels() {
         let dc = GetDC(null_mut());
         for (name, page, w, h) in [
             ("settings", Appearance, 1050, 646),
+            ("about", About, 1050, 646),
             ("menu", Menu, 322, 566),
             ("shield", Shield, 394, 490),
             ("downloads", Downloads, 1000, 600),

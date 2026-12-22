@@ -1,7 +1,7 @@
 // Page tools for macOS: permissions, popups, the right-click menu, errors, full screen,
 // screenshots and recording. Views and state stay on the main thread.
 use super::*;
-use crate::rules::{self, Guard, Step};
+use crate::rules::{self, Guard, Openers, Step};
 use objc2::{runtime::AnyClass};
 use std::{
     cell::RefCell,
@@ -24,6 +24,7 @@ struct Recorder {
 }
 thread_local! {
     static GUARD: RefCell<Guard> = RefCell::default();
+    pub static OPENERS: RefCell<Openers> = RefCell::default();
     static IDS: RefCell<HashMap<usize, u64>> = RefCell::default();
     static POPUPS: RefCell<Vec<(u64, Obj)>> = const { RefCell::new(vec![]) };
     static ANSWERS: RefCell<HashMap<(String, isize), bool>> = RefCell::default();
@@ -49,6 +50,7 @@ pub fn id_of(w: Obj) -> u64 {
     IDS.with_borrow(|m| m.get(&(w as usize)).copied().unwrap_or(0))
 }
 pub fn forget(w: Obj) {
+    OPENERS.with_borrow_mut(|o| o.clear(w as usize));
     IDS.with_borrow_mut(|m| m.remove(&(w as usize)));
     if CURRENT.get() == w {
         CURRENT.set(NIL);
@@ -77,7 +79,7 @@ pub fn take_popup(id: u64) -> Option<Obj> {
 unsafe extern "C-unwind" fn open_popup(
     _: &AnyObject,
     _: Sel,
-    _: Obj,
+    opener: Obj,
     cfg: Obj,
     action: Obj,
     _: Obj,
@@ -89,6 +91,8 @@ unsafe extern "C-unwind" fn open_popup(
     }
     let view = new_page(cfg);
     if !view.is_null() {
+        let from = address_of(msg_send![opener, URL]);
+        OPENERS.with_borrow_mut(|o| o.opened(opener as usize, from));
         dispatch(Event::Popup(Popup { url, view }));
     }
     view
@@ -106,6 +110,9 @@ pub unsafe fn new_page(cfg: Obj) -> Obj {
 // Returns true when this navigation must stop because another one replaces it.
 pub unsafe fn redirect(w: Obj, url: &str) -> bool {
     let id = id_of(w);
+    if OPENERS.with_borrow(|o| o.advert(w as usize, false, url)) {
+        return true;
+    }
     match GUARD.with_borrow_mut(|g| g.check(id, url)) {
         Step::Load => false,
         Step::Replace(secure) => {

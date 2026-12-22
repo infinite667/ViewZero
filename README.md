@@ -1,4 +1,4 @@
-# ViewZero 0.4 · Darkus
+# ViewZero 0.4
 
 A lightweight browser in Rust for Windows, Linux and macOS. It is an early version.
 
@@ -7,8 +7,8 @@ A lightweight browser in Rust for Windows, Linux and macOS. It is an early versi
 Get the newest files from the [releases page](https://github.com/infinite667/ViewZero/releases/latest).
 
 - **Windows 10 and 11 (x64):** run `ViewZero-Setup.exe`. It is not signed yet, so Windows may show a SmartScreen warning.
-- **Ubuntu 22.04 or newer, Debian 12 or newer (x64):** run `sudo apt install ./viewzero_0.4.0_amd64.deb`.
-- **macOS 12.3 or newer (Apple and Intel):** unzip `ViewZero_0.4.0_mac.zip` and move ViewZero to Applications. It is not notarized by Apple, so the first start is blocked. Allow it under System Settings, Privacy & Security, Open Anyway.
+- **Ubuntu 22.04 or newer, Debian 12 or newer (x64):** run `sudo apt install ./viewzero_0.4.3_amd64.deb`.
+- **macOS 12.3 or newer (Apple and Intel):** unzip `ViewZero_0.4.3_mac.zip` and move ViewZero to Applications. It is not notarized by Apple, so the first start is blocked. Allow it under System Settings, Privacy & Security, Open Anyway.
 
 `SHA256SUMS.txt` lists the checksum of every file.
 
@@ -47,7 +47,13 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - Tabs unused for 30 minutes unload, unless they play audio or hold typed text in the main page. Text typed inside an embedded frame is not detected.
 - HTTP addresses are tried over HTTPS first. ViewZero asks before opening a site without encryption. Local addresses are exempt.
 - Sites can ask for the camera, microphone, location and clipboard. An answer lasts until the window closes. All other permissions are blocked.
-- Popups that follow a click open in a tab and keep their link to the page that opened them. Other popups are blocked.
+- Popups that follow a click open in a tab and keep their link to the page that opened them. Other popups are blocked, and so are popups that the filter lists name.
+- ViewZero for Windows looks for a new version on GitHub at launch and on the About page. It installs one only after you agree, and only if the file matches the SHA-256 that GitHub lists. You can turn off the check at launch. The Linux and Mac versions do not update themselves yet.
+- A blocked request fails like a lost connection, so a page cannot take our answer as a sign that it got through.
+- `assets/extra.txt` adds ViewZero's own rules for advertising and measurement services that the public lists leave out. They apply to other sites only, so the services' own pages still open.
+- ViewZero looks for advert boxes again a few times after a page loads, because many arrive late.
+- A page that opens a tab cannot send itself to another site right after, which is a common ad trick. Turn off Shields for the site if this stops something you want.
+- The web engine does not search the local network for devices, so Windows has no reason to ask about network access. Video calls do not reveal your local address.
 - Screenshots are saved as PNG in `Pictures\ViewZero`. Recordings are saved as MP4 in `Videos\ViewZero` with the sound of the pages, but not the microphone. Only the page area is recorded.
 - ViewZero shows its own page when a site cannot be opened.
 - Private windows start with your saved settings. Changes made in them are not saved.

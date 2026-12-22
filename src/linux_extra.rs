@@ -1,7 +1,7 @@
 // Page tools for Linux: permissions, popups, the right-click menu, errors, full screen,
 // screenshots and recording. Everything runs on the GTK thread.
 use super::*;
-use crate::rules::{self, Guard, Step};
+use crate::rules::{self, Guard, Openers, Step};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -139,6 +139,7 @@ struct Recorder {
 }
 thread_local! {
     pub static GUARD: RefCell<Guard> = RefCell::default();
+    pub static OPENERS: RefCell<Openers> = RefCell::default();
     static POPUPS: RefCell<Vec<(u64, P)>> = const { RefCell::new(vec![]) };
     static ANSWERS: RefCell<HashMap<(String, String), bool>> = RefCell::default();
     static ASKING: RefCell<Vec<(P, P, String)>> = const { RefCell::new(vec![]) };
@@ -183,6 +184,8 @@ unsafe extern "C" fn open_popup(w: P, action: P, _: P) -> P {
     }
     // A related view keeps the link to the page that opened it. Sign-in windows need it.
     let view = webkit_web_view_new_with_related_view(w);
+    let from = string(webkit_web_view_get_uri(w));
+    OPENERS.with_borrow_mut(|o| o.opened(w as usize, from));
     dispatch(Event::Popup(Popup { url, view }));
     view
 }
@@ -195,6 +198,10 @@ unsafe extern "C" fn closed(_: P, id: P) {
 pub unsafe fn redirect(w: P, id: u64, url: &str) -> bool {
     if !allowed(url) {
         return false;
+    }
+    if OPENERS.with_borrow(|o| o.advert(w as usize, false, url)) {
+        webkit_web_view_stop_loading(w);
+        return true;
     }
     match GUARD.with_borrow_mut(|g| g.check(id, url)) {
         Step::Load => false,
@@ -263,6 +270,7 @@ unsafe extern "C" fn typed(w: P, _: P, _: P) -> i32 {
     0
 }
 pub fn forget(w: P) {
+    OPENERS.with_borrow_mut(|o| o.clear(w as usize));
     TYPED.with_borrow_mut(|t| t.remove(&(w as usize)));
     if CURRENT.get() == w {
         CURRENT.set(NIL);

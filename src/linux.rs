@@ -127,9 +127,11 @@ impl View {
         unsafe { extra::idle(self.0) }
     }
     pub fn visible(&self, v: bool) {
+        extra::OPENERS.with_borrow_mut(|o| o.show(self.0 as usize, v));
         unsafe { gtk_widget_set_visible(self.0, v as i32) }
     }
     pub fn navigate(&self, s: &str) {
+        extra::OPENERS.with_borrow_mut(|o| o.clear(self.0 as usize));
         unsafe { webkit_web_view_load_uri(self.0, c(s).as_ptr()) }
     }
     pub fn command(&self, cmd: Command) {

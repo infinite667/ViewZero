@@ -105,6 +105,11 @@ fn compile_filters() {
         println!("cargo:rustc-env={var}={version}");
         filters.add_filter_list(list, Default::default());
     }
+    println!("cargo:rerun-if-changed=assets/extra.txt");
+    filters.add_filter_list(
+        std::fs::read_to_string("assets/extra.txt").unwrap(),
+        Default::default(),
+    );
     let engine = adblock::Engine::new_with_filter_set(filters);
     let file = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("filters.lzms");
     std::fs::write(file, pack(&engine.serialize())).unwrap();
