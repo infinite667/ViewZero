@@ -31,11 +31,14 @@ Exec=viewzero --private
 `;
 function tar(files){
  const parts=[];
- for(const [name,contents,mode=0o644] of files){
+ // dpkg does not create a missing folder unless the package lists it.
+ const folders=new Set();
+ for(const [name] of files) name.split('/').slice(0,-1).reduce((path,part)=>{folders.add(path+part+'/');return path+part+'/';},'');
+ for(const [name,contents,mode=0o644] of [...[...folders].map(name=>[name,'',0o755]),...files]){
   const data=Buffer.from(contents), h=Buffer.alloc(512);
   const oct=(n,p,w)=>h.write(n.toString(8).padStart(w-1,'0'),p);
   h.write('./'+name);oct(mode,100,8);oct(0,108,8);oct(0,116,8);oct(data.length,124,12);oct(0,136,12);
-  h.fill(32,148,156);h.write('0',156);h.write('ustar',257);h.write('00',263);
+  h.fill(32,148,156);h.write(name.endsWith('/')?'5':'0',156);h.write('ustar',257);h.write('00',263);
   oct(h.reduce((a,b)=>a+b,0),148,7);h[154]=0;
   parts.push(h,data,Buffer.alloc((512-data.length%512)%512));
  }
