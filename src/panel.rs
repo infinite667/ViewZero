@@ -14,6 +14,9 @@ pub enum Page {
     Context,
     // The question about a torrent.
     Torrent,
+    Extensions,
+    // The question before an extension is added.
+    NewExtension,
     Shield,
     Appearance,
     Performance,
@@ -87,6 +90,13 @@ enum Click {
     Transfer(usize, bool),
     Folder,
     Pick(usize),
+    ExtAdd(String),
+    ExtOpen(String),
+    ExtOptions(String),
+    ExtToggle(String),
+    ExtRemove(String),
+    ExtUpdate,
+    ExtYes,
     TorrentHere,
     TorrentNo,
     TorrentOther,
@@ -171,6 +181,28 @@ pub fn context(entries: Vec<site::Entry>, mut at: POINT) {
         show(Context, at, w, h, entries);
     }
 }
+pub fn ask_extension() {
+    let Some(e) = extension::asked() else { return };
+    unsafe {
+        hide();
+        let (w, _) = dimensions();
+        let mut at = POINT {
+            x: px((w - 460) / 2),
+            y: px(BAR + 24),
+        };
+        ClientToScreen(hwnd(), &mut at);
+        let rows = e.access.len().min(8) as i32;
+        show(NewExtension, at, px(460), px(200 + rows * 24), vec![]);
+        if current().is_null() {
+            extension::forget();
+        }
+    }
+}
+pub fn refresh_extensions() {
+    if UI.with_borrow(|s| s.page == Extensions) {
+        refresh();
+    }
+}
 pub fn ask_torrent() {
     unsafe {
         hide();
@@ -204,6 +236,7 @@ pub fn open(p: Page) {
                 MENU_HEIGHT + if update::waiting().is_some() { 44 } else { 0 },
             ),
             Shield => (394, (h - BAR - 12).min(490)),
+            Extensions => (394, (h - BAR - 12).min(520)),
             _ => (w - 24, h - BAR - 18),
         };
         let mut pos = POINT {
@@ -213,6 +246,8 @@ pub fn open(p: Page) {
         if p == Shield {
             let (x, width) = address_box(w);
             pos.x = px(x + width - pw);
+        } else if p == Extensions {
+            pos.x = px((w - 140 - pw).max(8));
         }
         ClientToScreen(hwnd(), &mut pos);
         // The menu may reach past the window, but not past the screen.
@@ -287,6 +322,7 @@ pub fn tool(key: u32) {
             }
         }
         83 => api::screenshot(),
+        89 => open(Extensions),
         69 => record::toggle(),
         74 => open(Downloads),
         72 => open(History),
@@ -435,6 +471,32 @@ fn click(c: Click) {
             }
         }
         Click::Transfer(i, cancel) => api::control(i, cancel),
+        Click::ExtAdd(id) => extension::fetch(vec![id], false),
+        Click::ExtUpdate => {
+            extension::fetch(extension::list().into_iter().map(|e| e.id).collect(), true)
+        }
+        Click::ExtYes => {
+            extension::accept();
+            if extension::asked().is_some() {
+                // Another update waits for its own answer.
+                refresh();
+            } else {
+                open(Extensions);
+            }
+        }
+        Click::ExtOpen(id) => ext_page(&id, |e| e.popup.clone(), false),
+        Click::ExtOptions(id) => ext_page(&id, |e| e.options.clone(), true),
+        Click::ExtToggle(id) => extension::toggle(&id),
+        Click::ExtRemove(id) => {
+            let name = extension::list().into_iter().find(|e| e.id == id).map(|e| e.name);
+            hide();
+            if let Some(name) = name {
+                if api::ask(&format!("Remove {name}? Its saved settings are deleted too.")) {
+                    extension::remove(&id);
+                }
+            }
+            open(Extensions);
+        }
         Click::TorrentHere => {
             torrent::accept();
             open(Torrents);
@@ -465,6 +527,13 @@ fn click(c: Click) {
     }
     refresh();
 }
+fn ext_page(id: &str, page: fn(&extension::Extension) -> Option<String>, large: bool) {
+    let found = extension::list().into_iter().find(|e| e.id == id && e.on);
+    if let Some(page) = found.as_ref().and_then(page) {
+        hide();
+        extension::show(id, &page, large);
+    }
+}
 unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         WM_ACTIVATE if w & 65535 == 0 => {
@@ -473,6 +542,9 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
         WM_DESTROY => {
             if UI.with_borrow(|s| s.win == win && s.page == Torrent) {
                 torrent::forget();
+            }
+            if UI.with_borrow(|s| s.win == win && s.page == NewExtension) {
+                extension::forget();
             }
             let context = UI.with_borrow_mut(|s| {
                 let context = s.win == win && s.page == Context;
@@ -649,6 +721,8 @@ impl Panel {
             Menu => d.menu(),
             Context => d.context(),
             Torrent => d.torrent(),
+            Extensions => d.extensions(),
+            NewExtension => d.new_extension(),
             Shield => d.shield(),
             _ => d.dashboard(w),
         }
@@ -736,6 +810,101 @@ impl Draw<'_> {
             true,
         );
         self.y += 33;
+    }
+    unsafe fn extensions(&mut self) {
+        let (x, w) = (self.x, self.w);
+        self.g.glyph(rect(x + 3, self.y, 40, 40), 0xea86, 22, accent());
+        text(self.dc, rect(60, self.y, 220, 36), "Extensions", 19, 650, WHITE, false);
+        self.button(rect(310, self.y + 3, 62, 30), "Done", Click::Hide, false);
+        self.y += 46;
+        if private() {
+            self.info("Extensions do not run in private windows.");
+            return;
+        }
+        let list = extension::list();
+        let offer = extension::offered(&api::address());
+        let here = offer.as_ref().is_some_and(|id| extension::known(id));
+        match offer {
+            Some(id) if !here => {
+                self.button(
+                    rect(x, self.y, w, 38),
+                    "Add this extension to ViewZero",
+                    Click::ExtAdd(id),
+                    true,
+                );
+                self.y += 46;
+            }
+            _ => {}
+        }
+        let note = extension::note();
+        if !note.is_empty() {
+            self.info(&note);
+        }
+        for e in &list {
+            let (y, id) = (self.y, || e.id.clone());
+            let open = e.on && e.popup.is_some();
+            let hot = open && self.hit(rect(x, y, w - 78, 34), Click::ExtOpen(id()));
+            self.g.panel(rect(x, y, w, 72), 12, if hot { 0x362e45 } else { CARD });
+            let color = if e.on { WHITE } else { MUTED };
+            text(self.dc, rect(x + 14, y + 5, w - 100, 28), &e.name, 14, 600, color, false);
+            self.button(
+                rect(x + w - 68, y + 7, 58, 27),
+                if e.on { "On" } else { "Off" },
+                Click::ExtToggle(id()),
+                e.on,
+            );
+            let mut at = x + 10;
+            for (label, wide, click) in [
+                ("Open", 58, open.then(|| Click::ExtOpen(id()))),
+                ("Settings", 78, (e.on && e.options.is_some()).then(|| Click::ExtOptions(id()))),
+                ("Remove", 74, Some(Click::ExtRemove(id()))),
+            ] {
+                if let Some(click) = click {
+                    self.button(rect(at, y + 38, wide, 26), label, click, false);
+                    at += wide + 7;
+                }
+            }
+            let version = format!("Version {}", e.version);
+            text(self.dc, rect(at + 4, y + 38, x + w - at - 12, 26), &version, 12, 400, MUTED, false);
+            self.y += 80;
+        }
+        if list.is_empty() {
+            self.info("No extensions yet. Open one in the store,");
+            self.info("then press this button again to add it.");
+        }
+        self.separator();
+        self.line(0xe719, "Open the Chrome Web Store", "›", Click::Visit(extension::STORE.into()));
+        if !list.is_empty() {
+            self.line(0xe895, "Look for updates", "", Click::ExtUpdate);
+        }
+    }
+    unsafe fn new_extension(&mut self) {
+        let Some(e) = extension::asked() else { return };
+        let (x, w) = (self.x + 10, self.w - 20);
+        let new = !extension::known(&e.id);
+        self.g.glyph(rect(x - 4, 14, 36, 36), 0xea86, 20, accent());
+        let head = if new { "Add this extension?" } else { "Update this extension?" };
+        text(self.dc, rect(x + 38, 14, w - 38, 36), head, 18, 650, WHITE, false);
+        self.g.panel(rect(x, 60, w, 40), 10, CARD);
+        let name = format!("{}   ·   {}", e.name, e.version);
+        text(self.dc, rect(x + 13, 60, w - 26, 40), &name, 14, 550, WHITE, false);
+        text(self.dc, rect(x + 2, 106, w, 24), "It will be able to:", 13, 600, WHITE, false);
+        let mut y = 130;
+        let more = e.access.len() > 8;
+        for (i, a) in e.access.iter().take(8).enumerate() {
+            let line = if more && i == 7 {
+                format!("•  And {} more things", e.access.len() - 7)
+            } else {
+                format!("•  {a}")
+            };
+            text(self.dc, rect(x + 8, y, w - 8, 24), &line, 13, 400, MUTED, false);
+            y += 24;
+        }
+        let half = (w - 10) / 2;
+        let yes = if new { "Add extension" } else { "Update" };
+        self.button(rect(x, y + 10, half, 36), yes, Click::ExtYes, true);
+        self.button(rect(x + half + 10, y + 10, half, 36), "Cancel", Click::Hide, false);
+        self.y = y + 46;
     }
     unsafe fn torrent(&mut self) {
         use torrent::Step;

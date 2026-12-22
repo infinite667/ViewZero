@@ -52,6 +52,14 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - EasyList and EasyPrivacy are compiled into the Windows browser. With updates enabled, normal windows check on web engine startup and hourly for a missing or four-day-old cache. Updates use HTTPS with no cookies, no redirects, bounded sizes and timeouts. An unsuccessful validation keeps the previous filters. Private windows read the local lists without checking for updates. The design runs no background service.
 - Cosmetic filtering applies a bounded set of matching CSS selectors after DOM load. Downloaded scriptlets are never executed. Ads served by the same site as the content and dynamic page changes may still appear. This browser does not reproduce all Brave Shields features. Use a maintained production browser for sensitive activity until this prototype has had further testing and review.
 
+## Extensions
+
+- Extensions are for Windows only. They come from the Chrome Web Store, and the store's own "Add to Chrome" button is not used.
+- ViewZero checks that each file is signed with the key that belongs to the extension's id, and adds nothing before you agree. An update asks again.
+- ViewZero adds a small script to each extension, so that it finds the tab in front. The script is `src/extension.js`.
+- An extension that only works when its own toolbar button is pressed, without a window, cannot be started. An extension that asks for access to a page only at that moment does not get it.
+- Updates are not automatic. Press "Look for updates".
+
 ## Torrents
 
 - A click on a magnet link, or a finished `.torrent` download, opens a question. "Yes" downloads in ViewZero. "No" offers the app that Windows uses for torrents, if there is one. A page cannot raise the question without a click.

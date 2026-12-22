@@ -614,6 +614,11 @@ impl Screen {
             color,
             true,
         );
+        self.button(&g, rect(w - 171, 47, 31, 32), Run(Utility(89)), 0xea86, 16);
+        // This page of the Chrome Web Store has something to add.
+        if !private() && extension::offered(&self.url).is_some_and(|id| !extension::known(&id)) {
+            g.panel(rect(w - 150, 50, 7, 7), 4, accent());
+        }
         self.button(&g, rect(w - 138, 47, 31, 32), Run(Utility(83)), 0xe722, 16);
         // While recording, this button shows it and stops it.
         let r = rect(w - 105, 47, 31, 32);
@@ -629,7 +634,7 @@ impl Screen {
             g.panel(rect(w - 51, 50, 7, 7), 4, accent());
         }
         if private() {
-            let r = rect(w - 138 - PRIVATE, 47, PRIVATE - 6, 32);
+            let r = rect(w - 171 - PRIVATE, 47, PRIVATE - 6, 32);
             g.panel(r, 11, 0x6742c6);
             text(dc, r, "Private", 13, 600, 0xf0e9ff, true);
         }

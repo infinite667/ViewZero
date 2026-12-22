@@ -225,6 +225,14 @@ pub unsafe fn download(
         (&protocols as *const u32).cast(),
         4,
     );
+    // Where IPv6 is slow or broken, Windows then moves on to IPv4 at once.
+    let quick = 1u32;
+    WinHttpSetOption(
+        s.0,
+        WINHTTP_OPTION_IPV6_FAST_FALLBACK,
+        (&quick as *const u32).cast(),
+        4,
+    );
     let c = Net(WinHttpConnect(s.0, wide(host).as_ptr(), port, 0));
     if c.0.is_null() {
         return None;

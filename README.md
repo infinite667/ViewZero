@@ -25,6 +25,7 @@
 - [Features](#features)
 - [Platform Support](#platform-support)
 - [Installation](#installation)
+- [Extensions](#extensions)
 - [Torrents](#torrents)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
 - [Architecture](#architecture)
@@ -69,6 +70,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Tab Protection | Stops a page from turning your tab into an ad |
 | HTTPS First | Tries the secure address first and warns when a site has none |
 | Site Permissions | Asks before a site uses your camera or microphone |
+| Extensions | Adds Chrome extensions from the Chrome Web Store |
 | Torrents | Asks what to do with a magnet link, and can download it |
 | Private Windows | Keep no history |
 | Screenshots | Saves the page as a picture |
@@ -92,6 +94,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Page recording | ✓ | Without sound | macOS 15 or newer |
 | Full EasyList and EasyPrivacy | ✓ | | |
 | Downloads | ✓ | | |
+| Extensions | ✓ | | |
 | Torrents | ✓ | | |
 | Updates inside the browser | ✓ | | |
 
@@ -113,6 +116,17 @@ ViewZero is not signed yet:
 - **macOS** blocks the first start. Allow it under System Settings, Privacy & Security, Open Anyway.
 
 ---
+
+## Extensions
+
+ViewZero for Windows can use Chrome extensions.
+
+1. Press the puzzle button beside the address bar and open the Chrome Web Store.
+2. Open the page of an extension.
+3. Press the puzzle button again, then "Add this extension to ViewZero".
+4. Read what the extension can access, then press "Add extension".
+
+The same page turns extensions on and off, opens them, looks for updates and removes them. Extensions do not run in private windows. The web engine lacks some parts of Chrome, so not every extension works.
 
 ## Torrents
 

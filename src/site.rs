@@ -774,6 +774,8 @@ pub fn shutdown() {
     PROMPTS.take();
     UPGRADES.take();
     POPUPS.take();
+    extension::close();
+    extension::forget();
 }
 // "ViewZero.exe --open <address>" is how Windows hands over a link.
 pub fn requested() -> Option<String> {

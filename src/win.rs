@@ -52,6 +52,8 @@ fn post(e: Event) {
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "extension.rs"]
+mod extension;
 #[path = "lists.rs"]
 mod lists;
 #[path = "panel.rs"]
@@ -370,6 +372,7 @@ fn complete(env: Option<ICoreWebView2Environment>) {
             failed(id);
         }
     }
+    unsafe { extension::work() };
 }
 pub fn restore() -> Vec<String> {
     store::session()
@@ -388,6 +391,8 @@ pub fn create(id: u64) {
 fn engine_options() -> ICoreWebView2EnvironmentOptions {
     let o = CoreWebView2EnvironmentOptions::default();
     unsafe {
+        // Every window has to ask for the same, because they share one engine.
+        o.set_are_browser_extensions_enabled(true);
         o.set_additional_browser_arguments(
             "--disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns --force-webrtc-ip-handling-policy=default_public_interface_only --webrtc-ip-handling-policy=default_public_interface_only".into(),
         );
@@ -503,7 +508,7 @@ fn center(h: i32) -> i32 {
 }
 fn address_box(w: i32) -> (i32, i32) {
     // Private windows show a label beside the buttons.
-    let used = 298 + if private() { PRIVATE } else { 0 };
+    let used = 331 + if private() { PRIVATE } else { 0 };
     let span = (w - used).min(1050);
     ((w - used - span) / 2 + 153, span)
 }
@@ -799,6 +804,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 warm();
             }
         }
+        extension::CHANGED => extension::news(),
         torrent::CHANGED => {
             if wp == 1 {
                 panel::ask_torrent();
