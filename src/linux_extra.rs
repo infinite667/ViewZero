@@ -213,6 +213,10 @@ unsafe extern "C" fn loading(w: P, stage: i32, id: P) {
     if stage == 0 {
         TYPED.with_borrow_mut(|t| t.remove(&(w as usize)));
         dispatch(Event::Broken(id as u64, None));
+        let url = string(webkit_web_view_get_uri(w));
+        if allowed(&url) {
+            dispatch(Event::Source(id as u64, url));
+        }
     }
     // Stages 0 and 1 are "started" and "redirected". Only the page itself reports them,
     // so a frame inside the page can never replace the page.

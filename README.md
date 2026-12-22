@@ -1,6 +1,20 @@
 # ViewZero 0.4 · Darkus
 
-ViewZero is a lightweight Windows x64 browser prototype. It uses native Rust, Win32 and GDI+ controls with Microsoft's WebView2 engine. The Windows setup installs for the current user. The optional shortcuts and uninstaller leave the browser profile in place. Microsoft Evergreen WebView2 is a separate, shared dependency. If it is missing, setup downloads Microsoft's bootstrapper, checks that Microsoft signed it, and runs it.
+A lightweight browser in Rust for Windows, Linux and macOS. It is an early version.
+
+## Download
+
+Get the newest files from the [releases page](https://github.com/infinite667/ViewZero/releases/latest).
+
+- **Windows 10 and 11 (x64):** run `ViewZero-Setup.exe`. It is not signed yet, so Windows may show a SmartScreen warning.
+- **Ubuntu 22.04 or newer, Debian 12 or newer (x64):** run `sudo apt install ./viewzero_0.4.0_amd64.deb`.
+- **macOS 12.3 or newer (Apple and Intel):** unzip `ViewZero_0.4.0_mac.zip` and move ViewZero to Applications. It is not notarized by Apple, so the first start is blocked. Allow it under System Settings, Privacy & Security, Open Anyway.
+
+`SHA256SUMS.txt` lists the checksum of every file.
+
+## About the Windows version
+
+It is a lightweight Windows x64 browser. It uses native Rust, Win32 and GDI+ controls with Microsoft's WebView2 engine. The Windows setup installs for the current user. The optional shortcuts and uninstaller leave the browser profile in place. Microsoft Evergreen WebView2 is a separate, shared dependency. If it is missing, setup downloads Microsoft's bootstrapper, checks that Microsoft signed it, and runs it.
 
 ## Windows controls
 
@@ -16,7 +30,6 @@ ViewZero is a lightweight Windows x64 browser prototype. It uses native Rust, Wi
 | Download manager | Ctrl+J |
 | History | Ctrl+H |
 | Toggle a bookmark, open bookmarks | Ctrl+D, Ctrl+Shift+B |
-| Screenshot of the visible web page | Ctrl+Shift+S |
 | Print or find within a focused web page | Ctrl+P, Ctrl+F |
 | Zoom in, out, reset | Ctrl+plus, Ctrl+minus, Ctrl+0 |
 | Settings | Ctrl+comma |
@@ -50,12 +63,12 @@ For setup, run `packaging\windows.ps1` from PowerShell. The script builds the ap
 
 ## Other platforms
 
-Linux and macOS have simpler native WebKit interfaces. They share tab titles, reopening tabs, popups, site permissions, HTTPS first, ViewZero's own error pages, the right-click tools, screenshots, recording and bookmarks. They do not include the Windows dashboard, download manager, automatic EasyList updates or the Windows setup. The previous Debian package remains version 0.1.0.
+Linux and macOS have simpler native WebKit interfaces. They share tab titles, reopening tabs, popups, site permissions, HTTPS first, ViewZero's own error pages, the right-click tools, screenshots, recording and bookmarks. They do not include the Windows dashboard, download manager, automatic EasyList updates or the Windows setup.
 
 - Linux saves to `Pictures/ViewZero` and `Videos/ViewZero`. Recordings have no sound and need an H.264 encoder such as `gstreamer1.0-plugins-ugly`.
 - macOS saves to `Pictures/ViewZero` and `Movies/ViewZero`. Recording needs macOS 15 and the Screen Recording permission. Tabs are not unloaded automatically.
-- Version 0.4 of both has only been type-checked. `.github/workflows/build.yml` builds and starts them on real systems.
+- Every change is built and tested on Windows, Linux and macOS by `.github/workflows/build.yml`. The Linux and macOS checks also browse, take a screenshot and record.
 
- On Debian, build against GTK 3 and WebKitGTK 4.1 development packages and use `node packaging/deb.mjs` after a release build. On a Mac, run `sh packaging/mac.sh`.
+On Debian, build against GTK 3 and WebKitGTK 4.1 development packages and use `node packaging/deb.mjs` after a release build. On a Mac, run `sh packaging/mac.sh`.
 
 See [NOTICE.txt](NOTICE.txt) for attribution.

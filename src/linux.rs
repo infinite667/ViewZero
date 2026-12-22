@@ -385,7 +385,9 @@ pub fn run() {
         let data = c(r#"window,box { background-color:#121118;color:white; }
     button,entry,combobox { background-image:none;background-color:#252232;color:white;border:1px solid #3e3751;border-radius:10px;padding:7px; box-shadow:none;text-shadow:none; }
     button:hover,entry:focus {border-color:#b38cff;} #home {background-image:url('file:///usr/share/viewzero/dusk.jpg');background-size:cover;background-position:center;}
-    #links {background-color:transparent;} #mark {font-size:36px;font-weight:bold;color:white;}"#);
+    #links {background-color:transparent;} #mark {font-size:36px;font-weight:bold;color:white;}
+    menu {background-color:#1b1926;border:1px solid #3e3751;padding:4px;} menuitem {color:white;padding:5px 8px;}
+    menuitem:hover {background-color:#3e3751;} menuitem:disabled,menuitem:disabled label {color:#8a8599;}"#);
         gtk_css_provider_load_from_data(css, data.as_ptr(), -1, NIL);
         gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), css, 600);
         g_object_unref(css);

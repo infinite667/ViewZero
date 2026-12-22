@@ -1,4 +1,4 @@
-ViewZero 0.4.0 for Windows
+ViewZero 0.4.0
 
 Ad blocking uses adblock-rust 0.14.0 by Brave Software, Inc.
 Unmodified source https://crates.io/crates/adblock/0.14.0
@@ -13,6 +13,6 @@ https://easylist.to/easylist/easylist.txt
 https://easylist.to/easylist/easyprivacy.txt
 Local snapshots and versions can differ from these current sources.
 
-ViewZero uses Microsoft Edge WebView2, distributed by Microsoft. Setup downloads
+On Windows, ViewZero uses Microsoft Edge WebView2, distributed by Microsoft. Setup downloads
 the Microsoft Evergreen bootstrapper when WebView2 is missing. https://developer.microsoft.com/microsoft-edge/webview2/
 ViewZero is an independent project and is not affiliated with Brave or Microsoft.

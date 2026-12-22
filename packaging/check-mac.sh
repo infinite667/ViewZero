@@ -14,6 +14,7 @@ go https://example.com 7; snap 2-page
 keys 'keystroke "s" using {command down, shift down}'; sleep 3; snap 3-screenshot; keys 'key code 36'; sleep 1
 go https://nope-viewzero.invalid 6; snap 4-not-found
 go http://http.badssl.com 8; snap 5-http
+keys 'click button "Continue anyway" of window 1 of (first process whose frontmost is true)'; sleep 5; snap 10-http-continued
 go https://expired.badssl.com 7; snap 6-certificate
 keys 'keystroke "t" using command down'; sleep 1; go https://example.org 5
 keys 'keystroke "w" using command down'; sleep 1; keys 'keystroke "t" using {command down, shift down}'; sleep 5; snap 7-reopened

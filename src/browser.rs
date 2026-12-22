@@ -426,6 +426,12 @@ impl Browser {
                 if !allowed(&url) {
                     return;
                 }
+                // WebKitGTK reports the previous page again after a load was stopped.
+                // The warning must keep naming the address it is about.
+                #[cfg(target_os = "linux")]
+                if t.error.is_some() {
+                    return;
+                }
                 t.url = url;
                 update = i == self.at;
             }
