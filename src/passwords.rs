@@ -461,12 +461,12 @@ pub fn act(a: Act) {
         }
         Act::Delete(id) => {
             let Some(e) = entry(id) else { return };
-            hide();
             let who = if e.user.is_empty() { "this account" } else { &e.user };
-            if api::ask(&format!("Delete the password of {who} for {}?\n\nThis cannot be undone.", permit::name(&e.site))) {
+            if api::ask(&format!("Delete the password of {who} for {}?\n\nThis cannot be undone.", permit::name(&e.site)), "Delete", "Cancel", api::Kind::Danger) {
                 change(|l| l.retain(|x| x.id != id));
             }
-            open(Passwords);
+            fit();
+            refresh();
         }
         Act::Fill(id) => {
             let (Some(e), Some((site, _))) = (entry(id), login::front()) else { return };

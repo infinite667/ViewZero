@@ -167,7 +167,7 @@ pub fn install() {
         "Install ViewZero {}?\n\nViewZero downloads {:.1} MB from GitHub, closes, updates and opens again. {tabs}",
         r.version,
         r.size as f64 / 1048576.
-    )) || BUSY.swap(true, Ordering::AcqRel)
+    ), "Install", "Not now", actions::Kind::Plain) || BUSY.swap(true, Ordering::AcqRel)
     {
         return;
     }

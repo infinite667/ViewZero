@@ -72,6 +72,8 @@ mod extension;
 mod lists;
 #[path = "panel.rs"]
 mod panel;
+#[path = "question.rs"]
+mod question;
 #[path = "protection.rs"]
 mod protection;
 #[path = "record.rs"]
@@ -656,14 +658,7 @@ pub fn quit() {
     }
 }
 pub fn invalid() {
-    unsafe {
-        MessageBoxW(
-            hwnd(),
-            wide("Enter a search or a web address without embedded credentials.").as_ptr(),
-            wide("ViewZero").as_ptr(),
-            MB_ICONINFORMATION,
-        );
-    }
+    question::tell("Enter a search or a web address.\n\nAn address with a user name or password in it is not opened.");
     focus();
 }
 fn submit(edit: HWND) {
@@ -736,7 +731,7 @@ unsafe fn act(a: Action) {
         Action::Max=>{ShowWindow(hwnd(),if IsZoomed(hwnd())!=0{SW_RESTORE}else{SW_MAXIMIZE});}
         Action::Exit=>quit(),
         Action::Menu=>panel::open(panel::Page::Menu),
-        Action::Run(Release)=>if MessageBoxW(hwnd(),wide("Unload background pages? Their addresses stay in the tab bar. Unsaved forms and page history in those tabs will be lost.").as_ptr(),wide("Free memory").as_ptr(),MB_OKCANCEL|MB_ICONINFORMATION)==IDOK{command(Release)},
+        Action::Run(Release)=>if question::ask("Unload background pages?\n\nTheir addresses stay in the tab bar. Unsaved forms and page history in those tabs will be lost.","Unload","Cancel",question::Kind::Plain){command(Release)},
         Action::Run(c)=>command(c)
     }
 }
@@ -1042,7 +1037,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             if clear::leaving() {
                 return 0;
             }
-            if !actions::busy() || actions::ask("A download is active. Close the window anyway?") {
+            if !actions::busy() || actions::ask("Close ViewZero while a download is active?\n\nThe download stops.", "Close", "Stay", actions::Kind::Danger) {
                 record::finish_now();
                 store::save_session(session());
                 let wait = clear::leave();
@@ -1163,6 +1158,7 @@ pub fn run() {
             fonts.push(f);
         }
         panel::init();
+        question::init();
         windows_sys::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(win, 0);
         if !private() {
             SetTimer(win, 1, 3600000, None);

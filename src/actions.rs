@@ -3,25 +3,9 @@ use std::time::Instant;
 use windows_sys::Win32::UI::{Controls::Dialogs::*, Shell::SHCreateStreamOnFileEx};
 
 pub fn alert(s: &str) {
-    unsafe {
-        MessageBoxW(
-            hwnd(),
-            wide(s).as_ptr(),
-            wide("ViewZero").as_ptr(),
-            MB_ICONINFORMATION,
-        );
-    }
+    question::tell(s);
 }
-pub fn ask(s: &str) -> bool {
-    unsafe {
-        MessageBoxW(
-            hwnd(),
-            wide(s).as_ptr(),
-            wide("ViewZero").as_ptr(),
-            MB_ICONQUESTION | MB_YESNO | MB_DEFBUTTON2,
-        ) == IDYES
-    }
-}
+pub use question::{ask, Kind};
 pub fn active() -> Option<ICoreWebView2Controller> {
     SCREEN.with_borrow(|s| s.controller.clone())
 }

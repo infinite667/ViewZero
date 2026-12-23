@@ -12,6 +12,7 @@ ViewZero shows this list after an update. Put the newest version first. Write ev
 - Developer tools: Inspect, the console and F12 open beside the page. Drag the edge to resize them.
 - Shields menu: It is smaller now and scrolls.
 - Small windows: Menus no longer reach past the window. They scroll instead.
+- Questions: ViewZero asks in its own style, and the page or menu behind the question stays open.
 
 ## 0.4.4
 

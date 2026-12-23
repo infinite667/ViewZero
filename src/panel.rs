@@ -169,6 +169,11 @@ pub const TABS: u32 = 202;
 fn current() -> HWND {
     UI.with_borrow(|s| s.win)
 }
+// The window that a question belongs to.
+pub fn front() -> Option<HWND> {
+    let (w, p) = UI.with_borrow(|s| (s.win, s.page));
+    (!w.is_null() && !matches!(p, Context | SaveLogin)).then_some(w)
+}
 fn refresh() {
     let w = current();
     if !w.is_null() {
@@ -781,14 +786,12 @@ fn click(c: Click) {
         }
         Click::SiteDelete => {
             let Some(site) = permit::current() else { return };
-            hide();
             if api::ask(&format!(
                 "Delete the cookies and data of {}?\n\nThis signs you out of the site.",
                 permit::name(&site)
-            )) {
+            ), "Delete", "Cancel", api::Kind::Danger) {
                 permit::delete();
             }
-            open(SiteSettings);
         }
         Click::News => {
             notes(0);
@@ -797,9 +800,8 @@ fn click(c: Click) {
         Click::Update => lists::start(true),
         Click::CheckApp => update::again(),
         Click::Install => {
+            // The progress shows on this page.
             update::install();
-            // The question closes this page, and the progress shows here.
-            open(About);
         }
         Click::Visit(url) => {
             hide();
@@ -812,16 +814,15 @@ fn click(c: Click) {
             redraw();
         }
         Click::Clear(kind) => {
-            hide();
             if api::ask(&format!(
-                "Clear the ViewZero {} list? This does not remove files from disk.",
+                "Clear the ViewZero {} list?\n\nThis does not remove files from disk.",
                 if kind == "finished" { "torrents" } else { kind }
-            )) {
+            ), "Clear", "Cancel", api::Kind::Danger) {
                 store::clear(kind);
             }
+            UI.with_borrow_mut(|s| s.items = items(page));
             SCREEN.with_borrow_mut(|s| s.saved = store::contains("bookmarks", &s.url));
             redraw();
-            open(page);
         }
         Click::ClearOpen => clear_data(),
         Click::ClearTab(exit) => {
@@ -913,13 +914,12 @@ fn click(c: Click) {
         Click::ExtToggle(id) => extension::toggle(&id),
         Click::ExtRemove(id) => {
             let name = extension::list().into_iter().find(|e| e.id == id).map(|e| e.name);
-            hide();
             if let Some(name) = name {
-                if api::ask(&format!("Remove {name}? Its saved settings are deleted too.")) {
+                if api::ask(&format!("Remove {name}?\n\nIts saved settings are deleted too."), "Remove", "Cancel", api::Kind::Danger) {
                     extension::remove(&id);
                 }
             }
-            open(Extensions);
+            UI.with_borrow_mut(|s| s.items = items(Extensions));
         }
         Click::TorrentHere => {
             torrent::accept();
@@ -997,6 +997,8 @@ fn entered() {
 unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         WM_ACTIVATE if w & 65535 == 0
+            // A question about this page is in front of it.
+            && !question::open()
             // The person may want to read these beside the page.
             && UI.with_borrow(|s| s.win != win || s.page != Notes)
             && !(cfg!(debug_assertions) && std::env::var_os("VZ_KEEP_OPEN").is_some()) => {

@@ -86,7 +86,7 @@ pub unsafe fn prompts() {
             let yes = actions::ask(&format!(
                 "Allow {} to {what}?\n\nViewZero remembers your answer. You can change it with the button at the left of the address.",
                 p.origin
-            ));
+            ), "Allow", "Block", actions::Kind::Careful);
             permit::choose(&p.origin, key, if yes { permit::Choice::Allow } else { permit::Choice::Block });
             yes
         });
