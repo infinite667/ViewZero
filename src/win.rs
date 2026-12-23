@@ -52,6 +52,8 @@ fn post(e: Event) {
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "login.rs"]
+mod login;
 #[path = "vault.rs"]
 mod vault;
 #[path = "import.rs"]
@@ -236,6 +238,15 @@ impl View {
         )?;
         site::install(w, id, &self.shield)?;
         strip::install(w, id)?;
+        w.cast::<ICoreWebView2_2>()?.add_DOMContentLoaded(
+            &DOMContentLoadedEventHandler::create(Box::new(move |w, _| {
+                if let Some(w) = w {
+                    login::attach(&w, id);
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
         let v = w.cast::<ICoreWebView2_18>()?;
         actions::install(&v)?;
         let shield = self.shield.clone();
@@ -244,6 +255,7 @@ impl View {
                 shield.loading.set(false);
                 redraw();
                 if let (Some(w), Some(a)) = (sender, args) {
+                    login::attach(&w, id);
                     let mut success = windows::core::BOOL::default();
                     a.IsSuccess(&mut success)?;
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
@@ -493,6 +505,10 @@ struct Screen {
     duck: bool,
     shield: Option<Rc<Shield>>,
     strip: strip::Strip,
+    // The page in front, by the number of its tab.
+    page: u64,
+    // The key for passwords shows in the address bar.
+    key: bool,
     // What was under each place before the last drawing began.
     last: Vec<Action>,
     at: usize,
@@ -555,6 +571,8 @@ fn layout() {
     if w < 1 || h < 1 {
         return;
     }
+    let key = panel::passwords::key();
+    SCREEN.with_borrow_mut(|s| s.key = key);
     let (home, http, c) = SCREEN.with_borrow(|s| (s.home, s.insecure, s.controller.clone()));
     let (x, width) = address_box(w);
     let pad = if http { 99 } else { 36 };
@@ -563,7 +581,7 @@ fn layout() {
             EDIT.get(),
             px(x + pad),
             px(52),
-            px((width - pad - 92).max(30)),
+            px((width - pad - if key { 124 } else { 92 }).max(30)),
             px(21),
             1,
         );
@@ -592,6 +610,7 @@ pub fn render(b: &Browser, update: bool) {
     SCREEN.with_borrow_mut(|s| {
         s.strip.set(b);
         s.at = b.at;
+        s.page = t.generation;
         s.controller = t.view.as_ref().map(|v| v.ctrl.clone());
         s.shield = t.view.as_ref().map(|v| v.shield.clone());
         s.url = t.url.clone();
@@ -605,7 +624,9 @@ pub fn render(b: &Browser, update: bool) {
             s.wallpaper = None;
         }
     });
+    login::closed(&b.tabs.iter().map(|t| t.generation).collect::<Vec<_>>());
     if update {
+        panel::passwords::page_changed();
         suggest::hide();
         unsafe {
             SetWindowTextW(EDIT.get(), wide(&t.url).as_ptr());
@@ -857,6 +878,11 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 warm();
             }
         }
+        login::OFFER => panel::passwords::offer(wp),
+        panel::passwords::DONE => panel::passwords::finish(lp),
+        WM_TIMER if wp == panel::passwords::CLEAN => panel::passwords::clean(),
+        // 7: Windows was locked.
+        WM_WTSSESSION_CHANGE if wp == 7 && !store::pref("vault_stay") => panel::passwords::lock(),
         import::DONE => import::finish(lp),
         permit::CHANGED => panel::refresh_site(),
         suggest::CHANGED => suggest::news(),
@@ -885,6 +911,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         }
         WM_TIMER if wp == 2 => {
             actions::metrics();
+            panel::passwords::tick();
             if store::pref("unload") && !actions::busy() {
                 dispatch(Event::Sweep(std::time::Duration::from_secs(UNLOAD_AFTER)));
             }
@@ -1118,6 +1145,7 @@ pub fn run() {
             fonts.push(f);
         }
         panel::init();
+        windows_sys::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(win, 0);
         if !private() {
             SetTimer(win, 1, 3600000, None);
         }
@@ -1132,6 +1160,7 @@ pub fn run() {
             SetFocus(SEARCH.get());
         }
         update::check(true);
+        extension::check();
         if let Some(old) = notes::updated() {
             panel::notes(old);
         }
@@ -1159,6 +1188,7 @@ pub fn run() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        panel::passwords::end();
         shutdown();
         site::shutdown();
         POSTED.take();

@@ -135,6 +135,7 @@ pub fn pref(name: &str) -> bool {
                 | "clock"
                 | "updates"
                 | "app_updates"
+                | "ext_updates"
                 | "cosmetic"
                 | "sleep"
                 | "history"
@@ -145,6 +146,7 @@ pub fn pref(name: &str) -> bool {
                 | "secure"
                 | "unload"
                 | "suggest"
+                | "passwords"
         ),
         |r| r[0] == "1",
     )

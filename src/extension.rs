@@ -41,11 +41,14 @@ thread_local! {
     static HELPER: RefCell<Option<ICoreWebView2Controller>> = const { RefCell::new(None) };
     static HOST: Cell<HWND> = const { Cell::new(null_mut()) };
     static SHOWN: RefCell<Option<ICoreWebView2Controller>> = const { RefCell::new(None) };
+    // Those with a newer version in the store.
+    static NEWER: RefCell<Vec<String>> = const { RefCell::new(vec![]) };
     static NOTE: RefCell<String> = const { RefCell::new(String::new()) };
 }
 enum News {
     Progress(String),
     Ready(Vec<Extension>, String),
+    Newer(Vec<String>),
 }
 static NEWS: Mutex<Vec<News>> = Mutex::new(vec![]);
 static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -395,6 +398,58 @@ fn tell(window: usize, news: News) {
     NEWS.lock().unwrap().push(news);
     unsafe { PostMessageW(window as HWND, CHANGED, 0, 0) };
 }
+// Asks the store which of these have a newer version. The answer is small, nothing else is
+// downloaded. Nothing comes back when the store did not answer.
+fn newer(old: &[(String, Vec<u32>)], engine: &str) -> Option<Vec<String>> {
+    let mut all = vec![];
+    for some in old.chunks(20) {
+        let mut route = format!("/service/update2/crx?response=updatecheck&prodversion={engine}&acceptformat=crx3");
+        for (id, version) in some {
+            let version: Vec<_> = version.iter().map(u32::to_string).collect();
+            route += &format!("&x=id%3D{id}%26v%3D{}%26uc", version.join("."));
+        }
+        let data = unsafe { lists::download("clients2.google.com", 443, &route, true, 1 << 20, &|_| {}) }?;
+        all.extend(offers(&String::from_utf8_lossy(&data), some)?);
+    }
+    Some(all)
+}
+fn offers(answer: &str, old: &[(String, Vec<u32>)]) -> Option<Vec<String>> {
+    if !answer.contains("<gupdate") {
+        return None;
+    }
+    let value = |s: &str, name: &str| {
+        Some(s.split_once(&format!(" {name}=\""))?.1.split_once('"')?.0.to_owned())
+    };
+    let apps = answer.split("<app ").skip(1).filter_map(|app| {
+        let id = value(&format!(" {app}"), "appid")?;
+        let version = numbers(&value(app.split_once("<updatecheck")?.1, "version")?);
+        old.iter().any(|(i, v)| *i == id && *v < version).then_some(id)
+    });
+    Some(apps.collect())
+}
+fn versions() -> Vec<(String, Vec<u32>)> {
+    list().into_iter().map(|e| (e.id, numbers(&e.version))).collect()
+}
+// Once after each start, a moment later so that it does not slow the start down.
+pub fn check() {
+    thread_local!(static DONE: Cell<bool> = const { Cell::new(false) });
+    if private() || !store::pref("ext_updates") || DONE.replace(true) {
+        return;
+    }
+    let (old, window) = (versions(), hwnd() as usize);
+    if old.is_empty() {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        if let Some(ids) = newer(&old, &engine_version()).filter(|n| !n.is_empty()) {
+            tell(window, News::Newer(ids));
+        }
+    });
+}
+pub fn waiting() -> Vec<String> {
+    NEWER.with_borrow(|n| n.clone())
+}
 // Downloads one extension, or newer versions of those that are here.
 pub fn fetch(ids: Vec<String>, update: bool) {
     if private() || ids.is_empty() || !ids.iter().all(|i| valid(i)) || BUSY.swap(true, AcqRel) {
@@ -402,12 +457,12 @@ pub fn fetch(ids: Vec<String>, update: bool) {
     }
     forget();
     let (window, engine, base) = (hwnd() as usize, engine_version(), folder());
-    let old: Vec<(String, Vec<u32>)> =
-        list().into_iter().map(|e| (e.id, numbers(&e.version))).collect();
+    let old = versions();
     NOTE.set(if update { "Looking for updates…" } else { "Downloading…" }.into());
     std::thread::spawn(move || {
         let (mut ready, mut note) = (vec![], String::new());
         let last = Cell::new(0);
+        let ids = if update { newer(&old, &engine).unwrap_or(ids) } else { ids };
         for id in &ids {
             let result = get(id, &engine, &base, &|n| {
                 if n / 1_000_000 != last.replace(n / 1_000_000) {
@@ -433,6 +488,10 @@ pub fn news() {
     for n in std::mem::take(&mut *NEWS.lock().unwrap()) {
         match n {
             News::Progress(p) => NOTE.set(p),
+            News::Newer(ids) => {
+                NEWER.set(ids);
+                layout();
+            }
             News::Ready(found, note) => {
                 NOTE.set(note);
                 ASKED.set(found);
@@ -468,6 +527,7 @@ pub fn accept() {
         NOTE.set("It could not be saved.".into());
         return;
     }
+    NEWER.with_borrow_mut(|n| n.retain(|id| *id != e.id));
     e.folder = place;
     if store::pref(&format!("off:{}", e.id)) {
         store::flip(&format!("off:{}", e.id));
@@ -493,6 +553,7 @@ pub fn failed() {
     }
 }
 pub fn remove(id: &str) {
+    NEWER.with_borrow_mut(|n| n.retain(|i| i != id));
     queue(Job::Remove(id.into()));
 }
 
@@ -858,6 +919,16 @@ mod tests {
         ] {
             assert_eq!(offered(&bad), None, "{bad}");
         }
+    }
+    #[test]
+    fn finds_newer_versions() {
+        let (a, b) = ("a".repeat(32), "b".repeat(32));
+        let old = vec![(a.clone(), vec![1, 9]), (b.clone(), vec![2, 0])];
+        let app = |id: &str, check: &str| format!("<app appid=\"{id}\" status=\"ok\"><updatecheck {check}/></app>");
+        let one = app(&a, "codebase=\"https://x\" status=\"ok\" version=\"1.10\"");
+        let answer = format!("<?xml version=\"1.0\"?><gupdate>{one}{}</gupdate>", app(&b, "status=\"noupdate\""));
+        assert_eq!(offers(&answer, &old), Some(vec![a]));
+        assert_eq!(offers("<html>", &old), None);
     }
     #[test]
     fn explains_access() {

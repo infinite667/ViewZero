@@ -570,6 +570,9 @@ impl Screen {
                 15,
             );
         }
+        if self.key && !self.home {
+            self.button(&g, rect(ax + aw - if private() { 91 } else { 123 }, 48, 31, 30), Run(Utility(panel::KEY)), 0xe8d7, 15);
+        }
         let shield = rect(ax + aw - 59, 48, 54, 30);
         let badge = self
             .shield
@@ -590,8 +593,10 @@ impl Screen {
             true,
         );
         self.button(&g, rect(w - 171, 47, 31, 32), Run(Utility(89)), 0xea86, 16);
-        // This page of the Chrome Web Store has something to add.
-        if !private() && extension::offered(&self.url).is_some_and(|id| !extension::known(&id)) {
+        // This page of the Chrome Web Store has something to add, or a newer version waits.
+        if !private() && (!extension::waiting().is_empty()
+                || extension::offered(&self.url).is_some_and(|id| !extension::known(&id)))
+        {
             g.panel(rect(w - 150, 50, 7, 7), 4, accent());
         }
         self.button(&g, rect(w - 138, 47, 31, 32), Run(Utility(83)), 0xe722, 16);

@@ -27,6 +27,10 @@ pub enum Page {
     SiteSettings,
     // The name and colour of a tab group.
     TabGroup,
+    // The list behind the key, and the question after a sign-in.
+    Logins,
+    SaveLogin,
+    Passwords,
     Shield,
     Appearance,
     Performance,
@@ -40,7 +44,7 @@ pub enum Page {
     About,
     Tabs,
 }
-const NAV: [(Page, u16, &str, &str); 11] = [
+const NAV: [(Page, u16, &str, &str); 12] = [
     (
         Appearance,
         0xe771,
@@ -74,10 +78,14 @@ const NAV: [(Page, u16, &str, &str); 11] = [
     ),
     (History, 0xe81c, "History", "Recently visited pages"),
     (Bookmarks, 0xe734, "Bookmarks", "Saved sites"),
+    (Passwords, 0xe8d7, "Passwords", "Encrypted on this PC"),
     (Tabs, 0xe8a9, "Open tabs", "Switch between pages"),
     (Keys, 0xe765, "Shortcuts", "Keyboard controls"),
     (About, 0xe946, "About", "ViewZero for Windows"),
 ];
+#[path = "passwords.rs"]
+pub mod passwords;
+pub const KEY: u32 = 203;
 const AUTHOR: &str = "https://github.com/infinite667";
 #[derive(Clone)]
 enum Click {
@@ -118,6 +126,7 @@ enum Click {
     SiteOpen(Option<String>),
     SiteSet(&'static str, permit::Choice),
     SiteReset,
+    Vault(passwords::Act),
     Tabs(Do),
     ImportOpen(u8),
     ImportPick(usize),
@@ -284,6 +293,14 @@ fn field_text(i: usize) -> String {
         text
     }
 }
+fn drop_fields() {
+    for (win, f) in FIELDS.take() {
+        unsafe {
+            DestroyWindow(win);
+            DeleteObject(f);
+        }
+    }
+}
 unsafe extern "system" fn field_proc(win: HWND, m: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
     // These belong to the whole panel, and the field would only beep.
     if m == WM_CHAR && matches!(w, 9 | 13 | 27) {
@@ -361,6 +378,7 @@ fn tall(p: Page, tab: u8) -> Option<i32> {
             let (head, foot) = SHIELD;
             head + blocked_rows().clamp(1, 6) as i32 * 31 + foot
         }
+        Logins | SaveLogin => passwords::height(p),
         Site => [205, 218, 196, 346][tab as usize % 4],
         _ => return None,
     })
@@ -452,6 +470,7 @@ pub fn open(p: Page) {
             Menu => (322, 0),
             Shield | Extensions => (394, 0),
             Site => (330, 0),
+            Logins | SaveLogin => (354, 0),
             _ => (w - 24, h - BAR - 18),
         };
         // These are as tall as what they show. In a small window they scroll.
@@ -467,11 +486,15 @@ pub fn open(p: Page) {
             pos.x = px(x + width - pw);
         } else if p == Extensions {
             pos.x = px((w - 140 - pw).max(8));
+        } else if matches!(p, Logins | SaveLogin) {
+            let (x, width) = address_box(w);
+            pos.x = px((x + width - pw).max(8));
         } else if p == Site {
             pos.x = px(address_box(w).0);
         }
         ClientToScreen(hwnd(), &mut pos);
         show(p, pos, px(pw), px(ph), vec![]);
+        passwords::reload();
     }
 }
 const NOTES: (i32, i32) = (66, 62);
@@ -575,8 +598,13 @@ unsafe fn show(p: Page, pos: POINT, w: i32, h: i32, entries: Vec<site::Entry>) {
                 DeleteObject(region);
             }
         }
-        ShowWindow(win, SW_SHOW);
-        SetFocus(win);
+        if p == SaveLogin {
+            // The person may be typing in the page already.
+            ShowWindow(win, SW_SHOWNOACTIVATE);
+        } else {
+            ShowWindow(win, SW_SHOW);
+            SetFocus(win);
+        }
         SetTimer(win, 7, 850, None);
 }
 pub fn tool(key: u32) {
@@ -603,6 +631,7 @@ pub fn tool(key: u32) {
         83 => api::screenshot(),
         89 => open(Extensions),
         TABS => open(Tabs),
+        KEY => open(Logins),
         SITE => {
             if let Some(site) = permit::site(&api::address()) {
                 permit::open(Some(site));
@@ -720,6 +749,7 @@ fn click(c: Click) {
         Click::ImportPick(i) => import::pick(i),
         Click::ImportTick(what) => import::tick(what),
         Click::ImportStart => import::start(),
+        Click::Vault(a) => passwords::act(a),
         Click::Tabs(what) => {
             if !matches!(what, Do::Color(..)) {
                 hide();
@@ -937,8 +967,9 @@ fn ext_page(id: &str, page: fn(&extension::Extension) -> Option<String>, large: 
 const INPUT: u32 = 0x1d1a26;
 // Enter in a text field.
 fn entered() {
-    if UI.with_borrow(|s| s.page) == TabGroup {
-        hide();
+    match UI.with_borrow(|s| s.page) {
+        TabGroup => hide(),
+        p => passwords::enter(p),
     }
 }
 unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
@@ -1091,7 +1122,7 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_CHAR => {
             UI.with_borrow_mut(|s| {
-                if matches!(s.page, History | Bookmarks | Downloads | Torrents) {
+                if matches!(s.page, History | Bookmarks | Downloads | Torrents | Passwords) {
                     if w == 8 {
                         s.filter.pop();
                     } else if let Some(ch) = char::from_u32(w as u32) {
@@ -1165,6 +1196,8 @@ impl Panel {
             Site => d.site(),
             Import => d.import(),
             TabGroup => d.tab_group(),
+            Logins => d.logins(),
+            SaveLogin => d.save_login(),
             Shield => d.shield(),
             _ => d.dashboard(w),
         }
@@ -1309,7 +1342,12 @@ impl Draw<'_> {
         self.separator();
         self.line(0xe719, "Open Extension Store", "›", Click::Visit(extension::STORE.into()));
         if !list.is_empty() {
-            self.line(0xe895, "Look for updates", "", Click::ExtUpdate);
+            let label = match extension::waiting().len() {
+                0 => "Look for updates".to_owned(),
+                1 => "Update 1 extension".to_owned(),
+                n => format!("Update {n} extensions"),
+            };
+            self.line(0xe895, &label, "", Click::ExtUpdate);
         }
         self.scrolls(middle, head, foot);
     }
@@ -1535,7 +1573,7 @@ impl Draw<'_> {
             (_, Step::Failed) => ["Not everything could be deleted. Please try again.", ""],
             _ => [
                 "Deletes from this PC. Bookmarks and downloaded files stay.",
-                "ViewZero never saves passwords or form entries.",
+                "Saved passwords stay too. ViewZero never saves other form entries.",
             ],
         };
         for (i, note) in notes.iter().enumerate() {
@@ -2274,6 +2312,7 @@ impl Draw<'_> {
                 self.info("Engine by Brave Software. Filter data by the EasyList authors.");
             }
             SiteSettings => self.site_settings(),
+            Passwords => self.passwords(),
             Privacy => {
                 let duck = store::pref("duck");
                 self.option(
@@ -2488,6 +2527,11 @@ impl Draw<'_> {
             "app_updates",
             "Look for updates at launch",
             "Asks GitHub for the latest version. Nothing installs without your OK.",
+        );
+        self.toggle(
+            "ext_updates",
+            "Look for extension updates at launch",
+            "Asks the Chrome Web Store. A dot on the Extensions button shows what it found.",
         );
     }
     unsafe fn library(&mut self) {
