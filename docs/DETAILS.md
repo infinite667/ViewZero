@@ -60,7 +60,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 
 ## Extensions
 
-- Extensions are for Windows only. They come from the Chrome Web Store, and the store's own "Add to Chrome" button is not used.
+- Extensions are for Windows only. They come from the Chrome Web Store. ViewZero changes the "Add to Chrome" button there to "Add to ViewZero".
 - ViewZero checks that each file is signed with the key that belongs to the extension's id, and adds nothing before you agree. An update asks again.
 - ViewZero adds a small script to each extension, so that it finds the tab in front. The script is `src/extension.js`.
 - An extension that only works when its own toolbar button is pressed, without a window, cannot be started. An extension that asks for access to a page only at that moment does not get it.

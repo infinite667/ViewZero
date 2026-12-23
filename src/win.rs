@@ -52,6 +52,8 @@ fn post(e: Event) {
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "suggest.rs"]
+mod suggest;
 #[path = "clear.rs"]
 mod clear;
 #[path = "extension.rs"]
@@ -260,7 +262,12 @@ impl View {
                     if success.as_bool() && !private() {
                         let mut uri = PWSTR::null();
                         w.Source(&mut uri)?;
-                        store::record("history", &take_pwstr(uri));
+                        let url = take_pwstr(uri);
+                        store::record("history", &url);
+                        let mut title = PWSTR::null();
+                        w.DocumentTitle(&mut title)?;
+                        store::title(&url, &take_pwstr(title));
+                        extension::store_page(&w);
                     }
                 }
                 Ok(())
@@ -575,6 +582,7 @@ pub fn render(b: &Browser, update: bool) {
         }
     });
     if update {
+        suggest::hide();
         unsafe {
             SetWindowTextW(EDIT.get(), wide(&t.url).as_ptr());
             SetWindowTextW(SEARCH.get(), wide("").as_ptr());
@@ -707,6 +715,14 @@ unsafe extern "system" fn edit_proc(
     if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
         redraw();
     }
+    match msg {
+        WM_KILLFOCUS => suggest::hide(),
+        WM_CHAR if wp >= 32 && wp != 127 => suggest::changed(win, true),
+        WM_CHAR if wp == 8 => suggest::changed(win, false),
+        WM_KEYDOWN if wp == 46 => suggest::changed(win, false),
+        WM_PASTE | WM_CUT | WM_CLEAR | WM_UNDO => suggest::changed(win, false),
+        _ => {}
+    }
     result
 }
 unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -> isize {
@@ -778,11 +794,13 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             }) {
                 let _ = c.SetIsVisible(wp != SIZE_MINIMIZED as usize);
             }
+            suggest::hide();
             if wp != SIZE_MINIMIZED as usize {
                 layout();
             }
         }
         WM_MOVE => {
+            suggest::hide();
             if let Some(c) = SCREEN.with_borrow(|s| s.controller.clone()) {
                 let _ = c.NotifyParentWindowPositionChanged();
             }
@@ -811,6 +829,8 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 warm();
             }
         }
+        suggest::CHANGED => suggest::news(),
+        WM_TIMER if wp == suggest::ASK_TIMER => suggest::ask(),
         extension::CHANGED => extension::news(),
         torrent::CHANGED => {
             if wp == 1 {
@@ -1061,6 +1081,9 @@ pub fn run() {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
                 let edit = msg.hwnd == EDIT.get() || msg.hwnd == SEARCH.get();
+                if edit && suggest::key(msg.hwnd, msg.wParam as u32) {
+                    continue;
+                }
                 if edit && msg.wParam == 13 {
                     submit(msg.hwnd);
                     continue;

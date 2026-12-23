@@ -455,7 +455,11 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
             if let Some(w) = w {
                 let mut title = PWSTR::null();
                 w.DocumentTitle(&mut title)?;
-                post(Event::Title(id, take_pwstr(title)));
+                let title = take_pwstr(title);
+                let mut uri = PWSTR::null();
+                w.Source(&mut uri)?;
+                store::title(&take_pwstr(uri), &title);
+                post(Event::Title(id, title));
             }
             Ok(())
         })),

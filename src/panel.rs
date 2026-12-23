@@ -126,6 +126,8 @@ struct Panel {
     stamp: Option<Instant>,
 }
 thread_local! {static UI:RefCell<Panel>=RefCell::default();}
+// The button on the page of the Chrome Web Store.
+pub const ADD: u32 = 200;
 fn current() -> HWND {
     UI.with_borrow(|s| s.win)
 }
@@ -210,7 +212,35 @@ pub fn ask_extension() {
 }
 pub fn refresh_extensions() {
     if UI.with_borrow(|s| s.page == Extensions) {
+        fit_extensions();
         refresh();
+    }
+}
+// The parts above and below the list, which stay in place, and the list itself.
+fn extensions_parts() -> (i32, i32, i32) {
+    if private() {
+        return (58, 34, 12);
+    }
+    let n = extension::list().len() as i32;
+    let offer = extension::offered(&api::address()).is_some_and(|id| !extension::known(&id));
+    let head = 58 + 46 * offer as i32 + 30 * !extension::note().is_empty() as i32;
+    (head, if n == 0 { 60 } else { n * 80 }, if n == 0 { 55 } else { 87 })
+}
+// Grows with every extension up to five. More of them scroll.
+fn extensions_height() -> i32 {
+    let (head, list, foot) = extensions_parts();
+    head + list.min(5 * 80) + foot
+}
+fn fit_extensions() {
+    let (_, h) = dimensions();
+    let height = (h - BAR - 12).min(extensions_height());
+    unsafe {
+        let mut r = RECT::default();
+        GetClientRect(current(), &mut r);
+        if r.bottom != px(height) {
+            let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
+            SetWindowPos(current(), null_mut(), 0, 0, r.right, px(height), flags);
+        }
     }
 }
 fn clear_data() {
@@ -223,9 +253,8 @@ fn clear_data() {
             y: px(BAR + 14),
         };
         ClientToScreen(hwnd(), &mut at);
-        // The whole menu stays on the screen, even below a small window.
-        let height = px(CLEAR_HEIGHT);
-        at.y = at.y.min(screen(at).bottom - height - 8).max(0);
+        // In a small window the middle of the menu scrolls.
+        let height = px(CLEAR_HEIGHT.min(dimensions().1 - BAR - 28));
         show(ClearData, at, px(512), height, vec![]);
     }
 }
@@ -273,7 +302,7 @@ pub fn open(p: Page) {
                 MENU_HEIGHT + if update::waiting().is_some() { 44 } else { 0 },
             ),
             Shield => (394, (h - BAR - 12).min(490)),
-            Extensions => (394, (h - BAR - 12).min(520)),
+            Extensions => (394, (h - BAR - 12).min(extensions_height())),
             _ => (w - 24, h - BAR - 18),
         };
         let mut pos = POINT {
@@ -360,6 +389,12 @@ pub fn tool(key: u32) {
         }
         83 => api::screenshot(),
         89 => open(Extensions),
+        ADD => {
+            if let Some(id) = extension::offered(&api::address()) {
+                extension::fetch(vec![id], false);
+                open(Extensions);
+            }
+        }
         69 => record::toggle(),
         74 => open(Downloads),
         72 => open(History),
@@ -576,6 +611,7 @@ fn click(c: Click) {
             reveal(&file);
         }
     }
+    refresh_extensions();
     refresh();
 }
 fn explorer(what: &str) {
@@ -773,6 +809,8 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
     0
 }
 struct Draw<'a> {
+    // While set, only this part of the window takes clicks.
+    clip: Option<(i32, i32)>,
     dc: HDC,
     g: Canvas,
     s: &'a mut Panel,
@@ -789,6 +827,7 @@ impl Panel {
             dc,
             g: Canvas::new(dc),
             s: self,
+            clip: None,
             x: 12,
             y: 12 - scroll,
             w: w - 24,
@@ -819,7 +858,21 @@ impl Panel {
     }
 }
 impl Draw<'_> {
-    fn hit(&mut self, r: RECT, c: Click) -> bool {
+    // Paints over what scrolled out of the middle, so that the top and bottom stay in place.
+    unsafe fn frame(&mut self, head: i32, foot: i32) {
+        self.clip = None;
+        self.g.panel(rect(-9, -9, 818, head + 9), 0, BASE);
+        self.g.panel(rect(-9, self.h - foot, 818, foot + 9), 0, BASE);
+    }
+    // Sets how far the middle can scroll.
+    fn scrolls(&mut self, middle: i32, head: i32, foot: i32) {
+        let more = (middle - (self.h - head - foot)).max(0);
+        self.y = more + self.h - 12 - self.s.scroll;
+    }
+    fn hit(&mut self, mut r: RECT, c: Click) -> bool {
+        if let Some((top, bottom)) = self.clip {
+            (r.top, r.bottom) = (r.top.max(top), r.bottom.min(bottom));
+        }
         let hot = self.s.hover == Some(self.s.buttons.len());
         self.s.buttons.push((r, c));
         hot
@@ -892,15 +945,24 @@ impl Draw<'_> {
     }
     unsafe fn extensions(&mut self) {
         let (x, w) = (self.x, self.w);
+        let list = extension::list();
+        let (head, middle, foot) = extensions_parts();
+        self.clip = Some((px(head), px(self.h - foot)));
+        self.y = head - self.s.scroll;
+        if !private() {
+            self.extension_rows(&list);
+        }
+        self.frame(head, foot);
+        self.y = 12;
         self.g.glyph(rect(x + 3, self.y, 40, 40), 0xea86, 22, accent());
         text(self.dc, rect(60, self.y, 220, 36), "Extensions", 19, 650, WHITE, false);
         self.button(rect(310, self.y + 3, 62, 30), "Done", Click::Hide, false);
         self.y += 46;
         if private() {
             self.info("Extensions do not run in private windows.");
+            self.y = self.h - 12;
             return;
         }
-        let list = extension::list();
         let offer = extension::offered(&api::address());
         let here = offer.as_ref().is_some_and(|id| extension::known(id));
         match offer {
@@ -919,7 +981,17 @@ impl Draw<'_> {
         if !note.is_empty() {
             self.info(&note);
         }
-        for e in &list {
+        self.y = self.h - foot;
+        self.separator();
+        self.line(0xe719, "Open Extension Store", "›", Click::Visit(extension::STORE.into()));
+        if !list.is_empty() {
+            self.line(0xe895, "Look for updates", "", Click::ExtUpdate);
+        }
+        self.scrolls(middle, head, foot);
+    }
+    unsafe fn extension_rows(&mut self, list: &[extension::Extension]) {
+        let (x, w) = (self.x, self.w);
+        for e in list {
             let (y, id) = (self.y, || e.id.clone());
             let open = e.on && e.popup.is_some();
             let hot = open && self.hit(rect(x, y, w - 78, 34), Click::ExtOpen(id()));
@@ -949,18 +1021,17 @@ impl Draw<'_> {
         }
         if list.is_empty() {
             self.info("No extensions yet. Open one in the store,");
-            self.info("then press this button again to add it.");
-        }
-        self.separator();
-        self.line(0xe719, "Open the Chrome Web Store", "›", Click::Visit(extension::STORE.into()));
-        if !list.is_empty() {
-            self.line(0xe895, "Look for updates", "", Click::ExtUpdate);
+            self.info("then press \"Add to ViewZero\" there.");
         }
     }
     unsafe fn clear_data(&mut self) {
         use clear::Step;
         let m = clear::menu();
         let (x, w) = (20, 512 - 40);
+        let (head, foot) = (102, 62);
+        self.clip = Some((px(head), px(self.h - foot)));
+        let bottom = self.clear_rows(&m, x, w, 108 - self.s.scroll) + self.s.scroll;
+        self.frame(head, foot);
         for (i, name) in ["Delete browsing data", "Delete data on exit"].into_iter().enumerate() {
             let (exit, half) = (i == 1, 256);
             let r = rect(i as i32 * half, 0, half, 48);
@@ -971,7 +1042,7 @@ impl Draw<'_> {
             let line = rect(i as i32 * half + 12, 46, half - 24, if on { 3 } else { 1 });
             self.g.panel(line, 1, if on { accent() } else { 0x393444 });
         }
-        let mut y = 64;
+        let y = 64;
         if m.exit {
             let words = "Delete these every time you close ViewZero:";
             text(self.dc, rect(x + 2, y, w, 32), words, 14, 500, WHITE, false);
@@ -981,7 +1052,26 @@ impl Draw<'_> {
                 self.button(r, name, Click::ClearRange(i), m.range == i);
             }
         }
-        y += 44;
+        let y = self.h - 52;
+        let done = !m.exit && m.step == Step::Finished;
+        let first = if done { "Done" } else { "Cancel" };
+        self.button(rect(x + w - 246, y, 96, 36), first, Click::Hide, done);
+        let (label, click, ready) = if m.exit {
+            ("Save", Click::ClearSave, !private() && m.later != clear::saved())
+        } else {
+            ("Delete data", Click::ClearStart, m.now != 0 && !done && m.step != Step::Working)
+        };
+        let r = rect(x + w - 140, y, 140, 36);
+        if ready {
+            self.button(r, label, click, true);
+        } else {
+            self.g.panel(r, 9, 0x2a2733);
+            text(self.dc, r, label, 14, 600, 0x7d778b, true);
+        }
+        self.scrolls(bottom - head, head, foot);
+    }
+    unsafe fn clear_rows(&mut self, m: &clear::Menu, x: i32, w: i32, mut y: i32) -> i32 {
+        use clear::Step;
         let rows: Vec<_> =
             clear::KINDS.iter().enumerate().filter(|(_, k)| !m.exit || !k.2.is_empty()).collect();
         self.g.panel(rect(x, y, w, 12 + rows.len() as i32 * 48), 12, CARD);
@@ -1030,23 +1120,7 @@ impl Draw<'_> {
             let done = !m.exit && m.step == Step::Finished;
             text(self.dc, r, note, 13, 400, if done { accent() } else { MUTED }, false);
         }
-        let y = CLEAR_HEIGHT - 52;
-        let done = !m.exit && m.step == Step::Finished;
-        let first = if done { "Done" } else { "Cancel" };
-        self.button(rect(x + w - 246, y, 96, 36), first, Click::Hide, done);
-        let (label, click, ready) = if m.exit {
-            ("Save", Click::ClearSave, !private() && m.later != clear::saved())
-        } else {
-            ("Delete data", Click::ClearStart, m.now != 0 && !done && m.step != Step::Working)
-        };
-        let r = rect(x + w - 140, y, 140, 36);
-        if ready {
-            self.button(r, label, click, true);
-        } else {
-            self.g.panel(r, 9, 0x2a2733);
-            text(self.dc, r, label, 14, 600, 0x7d778b, true);
-        }
-        self.y = CLEAR_HEIGHT - 40;
+        y + 42
     }
     unsafe fn new_extension(&mut self) {
         let Some(e) = extension::asked() else { return };
@@ -1601,6 +1675,11 @@ impl Draw<'_> {
                     if duck { "DuckDuckGo" } else { "Google" },
                     Click::Toggle("duck"),
                     true,
+                );
+                self.toggle(
+                    "suggest",
+                    "Search suggestions",
+                    "Sends searches to your search engine as you type. Never in private windows.",
                 );
                 self.toggle(
                     "secure",

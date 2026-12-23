@@ -71,6 +71,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | HTTPS First | Tries the secure address first and warns when a site has none |
 | Site Permissions | Asks before a site uses your camera or microphone |
 | Clear browsing data | Deletes history, cookies, cache and more by time, or on every exit |
+| Suggestions | Shows history, bookmarks and searches as you type an address |
 | Extensions | Adds Chrome extensions from the Chrome Web Store |
 | Torrents | Asks what to do with a magnet link, and can download it |
 | Private Windows | Keep no history |
@@ -123,9 +124,9 @@ ViewZero is not signed yet:
 
 ViewZero for Windows can use Chrome extensions.
 
-1. Press the puzzle button beside the address bar and open the Chrome Web Store.
+1. Press the puzzle button beside the address bar, then "Open Extension Store".
 2. Open the page of an extension.
-3. Press the puzzle button again, then "Add this extension to ViewZero".
+3. Press "Add to ViewZero" on its page.
 4. Read what the extension can access, then press "Add extension".
 
 The same page turns extensions on and off, opens them, looks for updates and removes them. Extensions do not run in private windows. The web engine lacks some parts of Chrome, so not every extension works.
@@ -178,6 +179,7 @@ These are for Windows.
 ## Privacy and Security
 
 - ViewZero has no account and sends no data about you to its developer.
+- Searches you type in the address bar go to your search engine to get suggestions. Addresses do not, and private windows never send any. Turn it off in Privacy.
 - History and bookmarks stay on your PC. They are not encrypted.
 - Permissions last until the window closes.
 - An update installs only after you agree, and only if the file matches the checksum on GitHub.

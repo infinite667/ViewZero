@@ -10,6 +10,7 @@ use std::{
 use windows_sys::Win32::Security::Cryptography::*;
 pub const CHANGED: u32 = WM_APP + 15;
 pub const STORE: &str = "https://chromewebstore.google.com/category/extensions";
+const STORE_PAGE: &str = include_str!("store_page.js");
 const LEFT: usize = 9;
 const TABS: &str = include_str!("extension.js");
 const LARGEST: usize = 120 * 1024 * 1024;
@@ -64,6 +65,23 @@ pub fn offered(url: &str) -> Option<String> {
         return None;
     }
     parts.find(|p| valid(p)).map(str::to_owned)
+}
+// Gives the button on the store's page its name, now and when the page changes.
+pub fn store_page(web: &ICoreWebView2) {
+    unsafe {
+        let mut uri = PWSTR::null();
+        if private() || web.Source(&mut uri).is_err() {
+            return;
+        }
+        if take_pwstr(uri).starts_with("https://chromewebstore.google.com/") {
+            let known: Vec<_> = list().into_iter().map(|e| e.id).collect();
+            let script = format!("{}({})", STORE_PAGE.trim_end(), Value::from(known));
+            let _ = web.ExecuteScript(
+                PCWSTR(wide(&script).as_ptr()),
+                &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            );
+        }
+    }
 }
 fn folder() -> PathBuf {
     store::folder().join("Extensions")
@@ -530,6 +548,9 @@ fn done(note: &str) {
     NOTE.set(note.into());
     LIST.take();
     close_helper();
+    if let Some(page) = actions::page() {
+        store_page(&page);
+    }
     panel::refresh_extensions();
     redraw();
 }

@@ -14,7 +14,7 @@ pub const LINKS: [(&str, &str); 5] = [
     ("Wikipedia", "https://www.wikipedia.org/"),
 ];
 
-fn clean(s: &str) -> bool {
+pub fn clean(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 8192
         && !s.chars().any(|c| {
@@ -34,7 +34,7 @@ pub fn allowed(s: &str) -> bool {
             .is_ok_and(|u| u.host().is_some() && u.username().is_empty() && u.password().is_none())
 }
 
-fn resolve(input: &str) -> Option<String> {
+pub fn resolve(input: &str) -> Option<String> {
     let s = input.trim();
     if !clean(s) {
         return None;

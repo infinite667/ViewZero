@@ -159,6 +159,19 @@ impl Shield {
                         }
                         return Ok(());
                     }
+                    if let Some(id) = url.strip_prefix("viewzero-add:") {
+                        a.SetCancel(true)?;
+                        // Only the store's own page, and only for the extension it shows.
+                        let mut uri = PWSTR::null();
+                        web.Source(&mut uri)?;
+                        if clicked.as_bool()
+                            && actions::page().as_ref() == Some(&web)
+                            && extension::offered(&take_pwstr(uri)).as_deref() == Some(id)
+                        {
+                            utility(panel::ADD);
+                        }
+                        return Ok(());
+                    }
                     if allowed(&url) && state.advert(id, &url, clicked.as_bool()) {
                         a.SetCancel(true)?;
                         return Ok(());

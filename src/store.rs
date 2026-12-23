@@ -65,6 +65,9 @@ impl Db {
         db.run("PRAGMA busy_timeout=350; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS library (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, value TEXT NOT NULL, added INTEGER DEFAULT (strftime('%s','now')), UNIQUE(kind,value));
         CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);");
+        // Older versions did not keep these. They fail when they are there already.
+        db.run("ALTER TABLE library ADD COLUMN title TEXT;");
+        db.run("ALTER TABLE library ADD COLUMN visits INTEGER;");
         if private() && !cfg!(test) {
             db.inherit(&folder().join("browser.db"));
         }
@@ -139,6 +142,7 @@ pub fn pref(name: &str) -> bool {
                 | "ask"
                 | "secure"
                 | "unload"
+                | "suggest"
         ),
         |r| r[0] == "1",
     )
@@ -160,7 +164,41 @@ pub fn record(kind: &str, s: &str) {
     }
     let k = quote(kind);
     let cap = if kind == "history" { 3000 } else { 1000 };
-    query(&format!("INSERT OR REPLACE INTO library(kind,value) VALUES({k},{}); DELETE FROM library WHERE kind={k} AND id<=(SELECT id FROM library WHERE kind={k} ORDER BY id DESC LIMIT 1 OFFSET {cap});",quote(s)));
+    let v = quote(s);
+    let old = format!("FROM library WHERE kind={k} AND value={v}");
+    query(&format!("INSERT OR REPLACE INTO library(kind,value,title,visits) VALUES({k},{v},(SELECT title {old}),1+COALESCE((SELECT visits {old}),0)); DELETE FROM library WHERE kind={k} AND id<=(SELECT id FROM library WHERE kind={k} ORDER BY id DESC LIMIT 1 OFFSET {cap});"));
+}
+// Only for pages that are saved anyway, so the title goes when the entry goes.
+pub fn title(url: &str, title: &str) {
+    let title: String = title.chars().filter(|c| !c.is_control()).take(200).collect();
+    if !private() && !title.trim().is_empty() {
+        query(&format!(
+            "UPDATE library SET title={} WHERE value={} AND kind IN('history','bookmarks')",
+            quote(title.trim()),
+            quote(url)
+        ));
+    }
+}
+// Saved pages with the first typed word in the address or the title. The latest come first.
+pub fn matching(typed: &str) -> Vec<suggest::Found> {
+    let Some(word) = typed.split_whitespace().next().filter(|_| !private()) else {
+        return vec![];
+    };
+    let word = word.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let like = quote(&format!("%{word}%"));
+    query(&format!(
+        "SELECT id,value,title,COALESCE(visits,1),kind FROM library WHERE kind IN('history','bookmarks') AND (value LIKE {like} ESCAPE '\\' OR title LIKE {like} ESCAPE '\\') ORDER BY id DESC LIMIT 500"
+    ))
+    .into_iter()
+    .map(|r| suggest::Found {
+        bookmark: r[4] == "bookmarks",
+        // The × is for history. A bookmark has its own page.
+        id: if r[4] == "history" { r[0].parse().unwrap_or(0) } else { 0 },
+        visits: r[3].parse().unwrap_or(1),
+        url: r[1].clone(),
+        title: r[2].clone(),
+    })
+    .collect()
 }
 pub fn rows(kind: &str) -> Rows {
     if private() {
@@ -319,6 +357,11 @@ mod tests {
         record("history", url);
         record("history", url);
         assert_eq!(rows("history").len(), 1);
+        title(url, "O'Hara\n ");
+        record("history", url);
+        let found = matching("hara");
+        assert_eq!((found[0].title.as_str(), found[0].visits), ("O'Hara", 3));
+        assert!(matching("h%a").is_empty() && matching("o'h").len() == 1);
         bookmark(url);
         clear("history");
         assert!(contains("bookmarks", url));
