@@ -6,7 +6,7 @@
 
 ![Language: Rust](https://img.shields.io/badge/Language-Rust-B7410E?style=flat-square) ![Platforms: Windows, Linux, macOS](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20macOS-0078D6?style=flat-square) ![Licence: Source available](https://img.shields.io/badge/Licence-Source%20available-8052EF?style=flat-square)
 
-*A lightweight browser that blocks ads and trackers.*
+*A lightweight browser written in Rust, focused on performance and security.*
 
 **Developed by [Murat Mehmeti — infinite667](https://github.com/infinite667)**
 
