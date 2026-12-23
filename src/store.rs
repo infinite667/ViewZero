@@ -390,6 +390,23 @@ mod tests {
         bookmark("https://dates.example/");
     }
     #[test]
+    fn sessions_keep_groups() {
+        set("restore", true);
+        let group = Group { id: 3, name: "Bob's".into(), color: 5, folded: true };
+        let tab = |u: &str, pinned, g| (format!("https://{u}.example/"), format!("{u}'s"), pinned, g);
+        // The same address twice stays twice.
+        let saved = Session {
+            tabs: vec![tab("a", true, 0), tab("b", false, 3), tab("b", false, 3), tab("c", false, 0)],
+            groups: vec![group],
+            at: 3,
+        };
+        save_session(saved.clone());
+        assert_eq!(stored_session(), saved);
+        forget_session();
+        assert!(stored_session().tabs.is_empty());
+        set("restore", false);
+    }
+    #[test]
     fn clears_by_time() {
         for (url, age) in [("https://old.example/", 7200), ("https://new.example/", 60)] {
             query(&format!(
@@ -487,6 +504,9 @@ pub fn session() -> Session {
     if private() || !pref("restore") || std::env::args_os().len() > 1 {
         return Session::default();
     }
+    stored_session()
+}
+fn stored_session() -> Session {
     let mut s = Session::default();
     for r in query("SELECT url,title,pinned,grp,front FROM tabs ORDER BY n") {
         if allowed(&r[0]) {
