@@ -145,8 +145,7 @@ impl Db {
         });
         // A database that is busy may answer next time.
         let Some(saved) = saved else { return false };
-        let bytes: Vec<u8> = (0..saved.len() / 2).filter_map(|i| u8::from_str_radix(&saved[i * 2..i * 2 + 2], 16).ok()).collect();
-        let key = cipher::account(&bytes, false).and_then(|k| Some(Zeroizing::new(k[..].try_into().ok()?)));
+        let key = unhex(&saved).and_then(|b| cipher::account(&b, false)).and_then(|k| Some(Zeroizing::new(k[..].try_into().ok()?)));
         LOST.set(key.is_none());
         KEY.set(key);
         !LOST.get()
@@ -225,6 +224,20 @@ fn query(sql: &str) -> Rows {
         }
         db.run(sql)
     })
+}
+// The key of this profile from its file. Private windows need it too, and their own lists have
+// another one.
+pub fn file_key() -> Option<cipher::Key> {
+    let path = CString::new(profiles::folder().join("browser.db").to_string_lossy().as_bytes()).ok()?;
+    let mut p = null_mut();
+    let ok = unsafe { sqlite3_open_v2(path.as_ptr(), &mut p, 1, null()) } == 0;
+    let db = Db(p);
+    db.run("PRAGMA busy_timeout=350");
+    let saved = db.run("SELECT hex(key) FROM keyring").first().filter(|_| ok)?[0].clone();
+    unhex(&saved).and_then(|b| Some(Zeroizing::new(cipher::account(&b, false)?[..].try_into().ok()?)))
+}
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    (0..s.len() / 2).map(|i| u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok()).collect()
 }
 // The encrypted form of a text, for a statement. Without the key it matches nothing, and
 // nothing can be saved.

@@ -6,7 +6,7 @@ ViewZero shows this list after an update. Put the newest version first. Write ev
 
 - Profiles: Use ViewZero for work, school or several people, each with its own history, bookmarks, Vault, sign-ins, extensions and settings. Everything you have now is in the profile "Default". Create more on the Profiles page.
 - Start window: With several profiles, ViewZero asks which one to open. You can also open a guest window there, which keeps nothing.
-- Encryption: History, bookmarks, downloads, open tabs and site settings are now encrypted for your Windows account. ViewZero converts your lists once. The web engine's own history and cache are deleted when you close the last window.
+- Encryption: History, bookmarks, downloads, open tabs and site settings are now encrypted for your Windows account. ViewZero converts your lists once. When you close the last window, the web engine's own history is deleted and its cache is encrypted.
 - Saved logins: When a page asks you to sign in and you have a login for it, a small prompt near the Vault offers to fill it in. The Vault also shows the logins of the open site first.
 - Sign-in forms: ViewZero sometimes missed a sign-in form after you went from one page to another. It now finds it.
 

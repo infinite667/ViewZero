@@ -69,7 +69,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - A program that runs in your Windows account can ask Windows for the same key. Only the Vault needs a password that Windows does not have.
 - After a new installation of Windows, a copy of the folder no longer opens. ViewZero then says so and offers to start with empty lists.
 - The web engine keeps a history of its own without encryption. ViewZero turns it off and deletes what is there when the last window closes. Links that you visited therefore do not change color.
-- The engine's cache and its lists of sites are deleted when the last window of a profile closes, so the first visit to a site after a start takes a little longer. While ViewZero is open they are on the disk. After a crash the next start deletes them.
+- When the last window of a profile closes, the engine's lists of sites are deleted and its cache becomes one encrypted file, `cache.sealed`, with the same key. The next start opens it in the background, so pages still load from the cache. It holds up to 128 MB. While ViewZero is open, and after a crash until ViewZero has been opened and closed again, the cache is readable on the disk.
 - The names of sites that set cookies, and the data that sites store, stay on the disk in a form that others can read, because sign-ins need them. The contents of cookies are encrypted. "Clear browsing data" with "Delete data on exit" removes them, and signs you out.
 
 ## Clear browsing data

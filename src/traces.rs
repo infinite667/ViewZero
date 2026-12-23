@@ -2,8 +2,8 @@
 // has its own encrypted history, so the engine is told not to keep one, and what it writes
 // anyway is deleted when its last window closes and again before the next start.
 //
-// The cache goes too, because it holds whole pages with their addresses. Cookies and the data
-// that sites store have to stay, or every sign-in would be lost. "Clear browsing data" is for those.
+// The cache is encrypted then, see `safe.rs`. Cookies and the data that sites store have to stay,
+// or every sign-in would be lost. "Clear browsing data" is for those.
 use super::*;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -21,8 +21,8 @@ const FILES: [&str; 9] = [
     r"Network\Reporting and NEL",
     r"Network\Network Persistent State",
 ];
-const FOLDERS: [&str; 5] = ["Sessions", "Site Characteristics Database", "Cache", "Code Cache", "Shared Dictionary"];
-fn data(engine: &Path) -> PathBuf {
+const FOLDERS: [&str; 3] = ["Sessions", "Site Characteristics Database", "Shared Dictionary"];
+pub fn data(engine: &Path) -> PathBuf {
     engine.join("EBWebView").join("Default")
 }
 // Before the engine starts. Another window of this profile may have started it already.
@@ -131,9 +131,11 @@ pub fn sweep() {
     let alone = || matches!(profiles::me(), profiles::Me::One(id) if !profiles::opened(id));
     unsafe {
         if alone() && WaitForSingleObject(engine, 6000) == WAIT_OBJECT_0 && alone() {
-            let folder = data(&profiles::folder().join("WebView2"));
+            let engine = profiles::folder().join("WebView2");
+            let folder = data(&engine);
             if clean(&folder) {
                 settings(&folder);
+                safe::end(&engine, &folder);
             }
         }
         CloseHandle(engine);

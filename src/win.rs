@@ -452,9 +452,10 @@ fn engine_options() -> ICoreWebView2EnvironmentOptions {
     unsafe {
         // Every window has to ask for the same, because they share one engine.
         o.set_are_browser_extensions_enabled(true);
-        o.set_additional_browser_arguments(
-            "--disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns,msEdgeCSSCopilot,msEdgeAIExplainConsoleError --force-webrtc-ip-handling-policy=default_public_interface_only --webrtc-ip-handling-policy=default_public_interface_only".into(),
-        );
+        o.set_additional_browser_arguments(format!(
+            "--disk-cache-size={} --disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns,msEdgeCSSCopilot,msEdgeAIExplainConsoleError --force-webrtc-ip-handling-policy=default_public_interface_only --webrtc-ip-handling-policy=default_public_interface_only",
+            safe::MOST
+        ));
     }
     o.into()
 }
@@ -465,6 +466,7 @@ fn warm() {
     clear::used();
     lists::start(false);
     let path = profiles::folder().join("WebView2");
+    safe::wait();
     traces::prepare(&path);
     let cb = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(|_, e| {
         complete(e);
@@ -490,6 +492,8 @@ mod strip;
 mod dock;
 #[path = "traces.rs"]
 mod traces;
+#[path = "safe.rs"]
+mod safe;
 #[path = "darkus.rs"]
 mod darkus;
 use darkus::*;
@@ -1136,6 +1140,7 @@ pub fn run() {
         }
         HWND_MAIN.set(win);
         profiles::mark(win);
+        safe::begin();
         SetWindowPos(
             win,
             null_mut(),
@@ -1231,6 +1236,7 @@ pub fn run() {
         }
         gp::GdiplusShutdown(token);
         CoUninitialize();
+        safe::wait();
         traces::sweep();
     }
 }
