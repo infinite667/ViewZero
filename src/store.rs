@@ -483,6 +483,10 @@ pub fn save_session(s: Session) {
     if private() || !pref("restore") {
         return;
     }
+    // A second window that stayed empty does not replace the tabs of the first.
+    if s.tabs.is_empty() && std::env::args_os().len() > 1 {
+        return;
+    }
     let mut sql = String::from("BEGIN IMMEDIATE; DELETE FROM library WHERE kind='session'; DELETE FROM tabs; DELETE FROM groups;");
     // The tab in front is always among those that are kept.
     let from = s.at.saturating_sub(199);
