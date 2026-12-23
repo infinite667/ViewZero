@@ -565,7 +565,7 @@ fn center(h: i32) -> i32 {
 }
 fn address_box(w: i32) -> (i32, i32) {
     // Private windows show a label beside the buttons.
-    let used = 331 + if private() { PRIVATE } else { 0 };
+    let used = 364 + if private() { PRIVATE } else { 0 };
     let span = (w - used).min(1050);
     ((w - used - span) / 2 + 153, span)
 }

@@ -77,7 +77,7 @@ pub fn exists() -> bool {
 pub fn wanted() -> bool {
     store::pref("passwords") || exists()
 }
-fn unlocked() -> bool {
+pub fn unlocked() -> bool {
     STATE.with_borrow(|s| s.vault.is_some())
 }
 // The address without "www.", because both are the same site to the person.
@@ -740,7 +740,7 @@ impl Draw<'_> {
         if login::front().is_some_and(|f| f.1 == 2) {
             self.entry(0xe72e, "Suggest a strong password", 0, Click::Vault(Act::Strong));
         }
-        self.entry(0xe713, "Manage passwords", 0xe76c, Click::Vault(Act::Manage));
+        self.entry(0xe713, "Open the Vault", 0xe76c, Click::Vault(Act::Manage));
     }
     pub unsafe fn save_login(&mut self) {
         let Some(t) = login::waiting() else { return };

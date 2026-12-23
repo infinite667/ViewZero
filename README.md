@@ -141,7 +141,7 @@ The same page turns extensions on and off, opens them, looks for updates and rem
 
 ## Passwords
 
-ViewZero for Windows can save your passwords. Choose a master password once, on the Passwords page in Settings. After a sign-in ViewZero asks whether to save it. The key in the address bar fills it in later.
+ViewZero for Windows can save your passwords. Choose a master password once, in the Vault. The padlock button beside the menu opens it, and it has a section in Settings. After a sign-in ViewZero asks whether to save it. The key in the address bar fills it in later.
 
 - AES-256-GCM encrypts the passwords. Quantum computers are not expected to break 256-bit keys.
 - Argon2id turns the master password into a key. Each guess costs 256 MB of memory and about a second.

@@ -78,7 +78,7 @@ const NAV: [(Page, u16, &str, &str); 12] = [
     ),
     (History, 0xe81c, "History", "Recently visited pages"),
     (Bookmarks, 0xe734, "Bookmarks", "Saved sites"),
-    (Passwords, 0xe8d7, "Passwords", "Encrypted on this PC"),
+    (Passwords, 0xe8d7, "Vault", "Your passwords, encrypted on this PC"),
     (Tabs, 0xe8a9, "Open tabs", "Switch between pages"),
     (Keys, 0xe765, "Shortcuts", "Keyboard controls"),
     (About, 0xe946, "About", "ViewZero for Windows"),
@@ -86,6 +86,7 @@ const NAV: [(Page, u16, &str, &str); 12] = [
 #[path = "passwords.rs"]
 pub mod passwords;
 pub const KEY: u32 = 203;
+pub const VAULT: u32 = 206;
 const AUTHOR: &str = "https://github.com/infinite667";
 #[derive(Clone)]
 enum Click {
@@ -485,7 +486,7 @@ pub fn open(p: Page) {
             let (x, width) = address_box(w);
             pos.x = px(x + width - pw);
         } else if p == Extensions {
-            pos.x = px((w - 140 - pw).max(8));
+            pos.x = px((w - 173 - pw).max(8));
         } else if matches!(p, Logins | SaveLogin) {
             let (x, width) = address_box(w);
             pos.x = px((x + width - pw).max(8));
@@ -632,6 +633,7 @@ pub fn tool(key: u32) {
         89 => open(Extensions),
         TABS => open(Tabs),
         KEY => open(Logins),
+        VAULT => passwords::act(passwords::Act::Manage),
         SITE => {
             if let Some(site) = permit::site(&api::address()) {
                 permit::open(Some(site));

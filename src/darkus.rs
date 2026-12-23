@@ -592,16 +592,16 @@ impl Screen {
             color,
             true,
         );
-        self.button(&g, rect(w - 171, 47, 31, 32), Run(Utility(89)), 0xea86, 16);
+        self.button(&g, rect(w - 204, 47, 31, 32), Run(Utility(89)), 0xea86, 16);
         // This page of the Chrome Web Store has something to add, or a newer version waits.
         if !private() && (!extension::waiting().is_empty()
                 || extension::offered(&self.url).is_some_and(|id| !extension::known(&id)))
         {
-            g.panel(rect(w - 150, 50, 7, 7), 4, accent());
+            g.panel(rect(w - 183, 50, 7, 7), 4, accent());
         }
-        self.button(&g, rect(w - 138, 47, 31, 32), Run(Utility(83)), 0xe722, 16);
+        self.button(&g, rect(w - 171, 47, 31, 32), Run(Utility(83)), 0xe722, 16);
         // While recording, this button shows it and stops it.
-        let r = rect(w - 105, 47, 31, 32);
+        let r = rect(w - 138, 47, 31, 32);
         if record::active() {
             let hot = self.add(r, Run(Utility(69)));
             g.panel(r, 7, if hot { 0xf0476a } else { 0xcc294e });
@@ -609,12 +609,15 @@ impl Screen {
         } else {
             self.button(&g, r, Run(Utility(69)), 0xe714, 16);
         }
-        self.button(&g, rect(w - 72, 47, 31, 32), Run(Utility(74)), 0xe896, 16);
+        self.button(&g, rect(w - 105, 47, 31, 32), Run(Utility(74)), 0xe896, 16);
+        // The padlock is open while the passwords are.
+        let lock = if panel::passwords::unlocked() { 0xe785 } else { 0xe72e };
+        self.button(&g, rect(w - 72, 47, 31, 32), Run(Utility(panel::VAULT)), lock, 16);
         if actions::busy() {
-            g.panel(rect(w - 51, 50, 7, 7), 4, accent());
+            g.panel(rect(w - 84, 50, 7, 7), 4, accent());
         }
         if private() {
-            let r = rect(w - 171 - PRIVATE, 47, PRIVATE - 6, 32);
+            let r = rect(w - 204 - PRIVATE, 47, PRIVATE - 6, 32);
             g.panel(r, 11, 0x6742c6);
             text(dc, r, "Private", 13, 600, 0xf0e9ff, true);
         }
