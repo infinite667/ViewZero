@@ -24,6 +24,8 @@ pub struct Extension {
     pub popup: Option<String>,
     pub options: Option<String>,
     pub access: Vec<String>,
+    // What an update can do that the version here cannot.
+    pub added: Vec<String>,
     folder: PathBuf,
 }
 enum Job {
@@ -137,6 +139,7 @@ fn describe(id: &str, dir: &Path) -> Option<Extension> {
         .find_map(|k| inside(&m[*k]["default_popup"]))
         .filter(|p| !p.is_empty());
     Some(Extension {
+        added: vec![],
         id: id.into(),
         name: name(&m, dir),
         version: m["version"].as_str()?.into(),
@@ -162,7 +165,7 @@ fn name(m: &Value, dir: &Path) -> String {
     name.chars().filter(|c| !c.is_control()).take(80).collect()
 }
 // What the extension may do, in words.
-fn access(m: &Value) -> Vec<String> {
+fn asks(m: &Value) -> Vec<&str> {
     let mut all: Vec<&str> = vec![];
     for list in ["permissions", "host_permissions"] {
         all.extend(m[list].as_array().into_iter().flatten().filter_map(Value::as_str));
@@ -170,6 +173,29 @@ fn access(m: &Value) -> Vec<String> {
     for script in m["content_scripts"].as_array().into_iter().flatten() {
         all.extend(script["matches"].as_array().into_iter().flatten().filter_map(Value::as_str));
     }
+    all
+}
+// What a newer version can do that the old one could not.
+fn gained(old: &Value, new: &Value) -> Vec<String> {
+    let host = |p: &str| p.split_once("://").map(|(_, r)| r.split('/').next().unwrap_or("").to_owned());
+    let had = asks(old);
+    let hosts: Vec<_> = had.iter().filter_map(|p| host(p)).collect();
+    let all = had.contains(&"<all_urls>") || hosts.iter().any(|h| h == "*");
+    let more: Vec<_> = asks(new)
+        .into_iter()
+        .filter(|p| match host(p) {
+            Some(h) => !all && !hosts.contains(&h),
+            None if *p == "<all_urls>" => !all,
+            None => !had.contains(p),
+        })
+        .collect();
+    let mut out = access(&serde_json::json!({ "permissions": more }));
+    out.retain(|s| s != HARMLESS);
+    out
+}
+const HARMLESS: &str = "Nothing that needs a warning";
+fn access(m: &Value) -> Vec<String> {
+    let all = asks(m);
     let mut out = vec![];
     let mut sites: Vec<&str> = all
         .iter()
@@ -205,7 +231,7 @@ fn access(m: &Value) -> Vec<String> {
         }
     }
     if out.is_empty() {
-        out.push("Nothing that needs a warning".into());
+        out.push(HARMLESS.into());
     }
     out
 }
@@ -492,7 +518,14 @@ pub fn news() {
                 NEWER.set(ids);
                 layout();
             }
-            News::Ready(found, note) => {
+            News::Ready(mut found, note) => {
+                let here = list();
+                for e in &mut found {
+                    if let Some(old) = here.iter().find(|o| o.id == e.id) {
+                        let read = |x: &Extension| json(&x.folder.join("manifest.json")).unwrap_or_default();
+                        e.added = gained(&read(old), &read(e));
+                    }
+                }
                 NOTE.set(note);
                 ASKED.set(found);
                 if asked().is_some() {
@@ -505,6 +538,28 @@ pub fn news() {
 }
 pub fn asked() -> Option<Extension> {
     ASKED.with_borrow(|a| a.first().cloned())
+}
+pub fn left() -> usize {
+    ASKED.with_borrow(|a| a.len())
+}
+// Those that ask for nothing new.
+pub fn easy() -> usize {
+    ASKED.with_borrow(|a| a.iter().filter(|e| e.added.is_empty()).count())
+}
+// The one in front stays as it is. The dot keeps showing that it has an update.
+pub fn skip() {
+    if left() > 0 {
+        let e = ASKED.with_borrow_mut(|a| a.remove(0));
+        let _ = std::fs::remove_dir_all(e.folder);
+    }
+}
+// Installs all that ask for nothing new. The others still need their own answer.
+pub fn accept_all() {
+    let (more, fine): (Vec<_>, Vec<_>) = ASKED.take().into_iter().partition(|e| !e.added.is_empty());
+    let n = fine.len();
+    ASKED.set(fine);
+    (0..n).for_each(|_| accept());
+    ASKED.set(more);
 }
 pub fn known(id: &str) -> bool {
     list().iter().any(|e| e.id == id)
@@ -937,6 +992,13 @@ mod tests {
         let m = serde_json::json!({"content_scripts": [{"matches": ["https://*.a.com/*"]}]});
         assert_eq!(access(&m), ["Read and change everything on a.com"]);
         assert_eq!(access(&serde_json::json!({})), ["Nothing that needs a warning"]);
+        let site = |s: &str| serde_json::json!({"permissions": ["storage"], "host_permissions": [s]});
+        let (one, two, all) = (site("https://a.com/*"), site("https://b.com/x/*"), site("*://*/*"));
+        assert!(gained(&all, &one).is_empty() && gained(&one, &one).is_empty());
+        assert_eq!(gained(&one, &two), ["Read and change everything on b.com"]);
+        assert_eq!(gained(&one, &all), ["Read and change everything on all websites"]);
+        assert_eq!(gained(&one, &m), Vec::<String>::new());
+        assert_eq!(gained(&one, &serde_json::json!({"permissions": ["cookies"]})), ["Read cookies, which keep you signed in"]);
         assert_eq!(base64(b"ab"), "YWI=");
         assert_eq!(base64(b"abc"), "YWJj");
     }

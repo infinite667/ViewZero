@@ -33,6 +33,7 @@ pub enum Act {
     Import,
     Restore,
     Save,
+    Both,
     Later,
     Never,
     Manage,
@@ -158,12 +159,22 @@ pub unsafe fn finish(p: isize) {
     });
     let page = UI.with_borrow(|s| s.page);
     if opened && login::waiting().is_some() && matches!(page, Passwords | SaveLogin) {
-        if page == SaveLogin {
-            save();
-        } else {
+        let known = login::waiting().is_some_and(|t| already(&t));
+        let ask = login::waiting().is_some_and(|t| differs(&t));
+        if page == Passwords {
             offer(0);
+            return;
+        } else if known {
+            login::done();
+            hide();
+            site::tell("This password was already saved");
+            layout();
+            return;
+        } else if !ask {
+            save(false);
+            return;
         }
-        return;
+        // Another password is saved, which only shows now. Ask before it changes.
     }
     layout();
     reload();
@@ -220,6 +231,17 @@ fn entry(id: u64) -> Option<Entry> {
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
+fn saved_on(at: u64) -> String {
+    use windows_sys::Win32::{Foundation::*, System::Time::*};
+    let n = (at + 11_644_473_600) * 10_000_000;
+    let file = FILETIME { dwLowDateTime: n as u32, dwHighDateTime: (n >> 32) as u32 };
+    let (mut utc, mut t) = unsafe { std::mem::zeroed::<(SYSTEMTIME, SYSTEMTIME)>() };
+    unsafe {
+        FileTimeToSystemTime(&file, &mut utc);
+        SystemTimeToTzSpecificLocalTime(null(), &utc, &mut t);
+    }
+    format!("Saved {:04}-{:02}-{:02} at {:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
+}
 fn change(what: impl FnOnce(&mut Vec<Entry>)) -> bool {
     STATE.with_borrow_mut(|s| {
         let Some(v) = &s.vault else { return false };
@@ -243,7 +265,8 @@ fn change(what: impl FnOnce(&mut Vec<Entry>)) -> bool {
 // Adds an entry, or replaces the password of the same person on the same site.
 fn keep(list: &mut Vec<Entry>, site: &str, user: &str, pass: &str, when: u64) -> bool {
     let same = |e: &&mut Entry| plain(&e.site) == plain(site) && e.user == user;
-    if let Some(e) = list.iter_mut().find(same) {
+    // Someone can keep two passwords. The newer one is the one that changed.
+    if let Some(e) = list.iter_mut().filter(same).max_by_key(|e| e.changed) {
         if e.pass == pass {
             return false;
         }
@@ -251,9 +274,12 @@ fn keep(list: &mut Vec<Entry>, site: &str, user: &str, pass: &str, when: u64) ->
         e.changed = when;
         return true;
     }
+    add(list, site, user, pass, when);
+    true
+}
+fn add(list: &mut Vec<Entry>, site: &str, user: &str, pass: &str, when: u64) {
     let id = list.iter().map(|e| e.id).max().unwrap_or(0) + 1;
     list.push(Entry { id, site: site.into(), user: user.into(), pass: pass.into(), changed: when });
-    true
 }
 pub fn lock() {
     let had = STATE.with_borrow_mut(|s| {
@@ -290,7 +316,7 @@ pub fn offer(id: usize) {
         || (id != 0 && id as u64 != front)
         || permit::blocked(&t.site, "password")
         // Saved already, just the way it was typed.
-        || matching(&t.site).iter().any(|e| e.pass == t.pass && (e.user == t.user || t.user.is_empty()))
+        || already(&t)
     {
         login::done();
         return;
@@ -299,12 +325,27 @@ pub fn offer(id: usize) {
     STATE.with_borrow_mut(|s| s.tab = front);
     open(SaveLogin);
 }
-fn save() {
+// The name in the question, which the person can correct.
+fn name_now(t: &login::Typed) -> String {
+    if field(0).is_null() || !unlocked() { name_of(t) } else { field_text(0).trim().to_owned() }
+}
+// Saved with the same name, but another password.
+fn differs(t: &login::Typed) -> bool {
+    let name = name_now(t);
+    matching(&t.site).iter().any(|e| e.user == name)
+}
+fn already(t: &login::Typed) -> bool {
+    matching(&t.site).iter().any(|e| e.pass == t.pass && (e.user == t.user || t.user.is_empty()))
+}
+fn save(both: bool) {
     let Some(t) = login::waiting() else { return };
-    let win = field(0);
-    let user = if win.is_null() || !unlocked() { name_of(&t) } else { field_text(0).trim().to_owned() };
+    let user = name_now(&t);
     if change(|l| {
-        keep(l, &t.site, &user, &t.pass, now());
+        if both {
+            add(l, &t.site, &user, &t.pass, now());
+        } else {
+            keep(l, &t.site, &user, &t.pass, now());
+        }
     }) {
         login::done();
         hide();
@@ -444,7 +485,8 @@ pub fn act(a: Act) {
         }
         Act::Import => import_file(),
         Act::Restore => restore(),
-        Act::Save => save(),
+        Act::Save => save(false),
+        Act::Both => save(true),
         Act::Later => {
             login::done();
             hide();
@@ -488,10 +530,15 @@ fn keep_form() {
                 return;
             }
             if change(|l| {
-                if let Form::Edit(id) = form {
-                    l.retain(|e| e.id != id);
+                let old = match form {
+                    Form::Edit(id) => l.iter_mut().find(|e| e.id == id),
+                    _ => None,
+                };
+                if let Some(e) = old {
+                    (e.site, e.user, e.pass, e.changed) = (site.clone(), user.clone(), pass.clone(), now());
+                } else {
+                    keep(l, &site, &user, &pass, now());
                 }
-                keep(l, &site, &user, &pass, now());
             }) {
                 STATE.with_borrow_mut(|s| s.form = Form::None);
             }
@@ -732,7 +779,7 @@ impl Draw<'_> {
             self.g.panel(r, 10, if hot { 0x352c49 } else { CARD });
             let who = if e.user.is_empty() { "No user name" } else { &e.user };
             text(self.dc, rect(x + 14, self.y + 3, w - 90, 23), who, 14, 600, WHITE, false);
-            text(self.dc, rect(x + 14, self.y + 23, w - 90, 19), "••••••••••", 12, 400, MUTED, false);
+            text(self.dc, rect(x + 14, self.y + 23, w - 90, 19), &saved_on(e.changed), 12, 400, MUTED, false);
             text(self.dc, rect(x + w - 64, self.y, 54, 46), "Fill in", 13, 600, accent(), true);
             self.y += 52;
         }
@@ -745,8 +792,16 @@ impl Draw<'_> {
     pub unsafe fn save_login(&mut self) {
         let Some(t) = login::waiting() else { return };
         let open = unlocked();
-        let same = matching(&t.site).iter().any(|e| e.user == name_of(&t));
-        self.head(if same { "Update this password?" } else { "Save this password?" }, permit::name(&t.site));
+        let same = differs(&t);
+        let site = permit::name(&t.site);
+        let detail = if same {
+            format!("{site}  ·  the saved one is different")
+        } else if !matching(&t.site).is_empty() {
+            format!("{site}  ·  your other logins stay")
+        } else {
+            site.to_owned()
+        };
+        self.head(if same { "Update this password?" } else { "Save this password?" }, &detail);
         let (x, w) = (self.x, self.w);
         if !exists() {
             text(self.dc, rect(x + 4, self.y, w, 26), "ViewZero can keep it encrypted on this PC.", 13, 450, WHITE, false);
@@ -774,8 +829,15 @@ impl Draw<'_> {
             _ => (if same { "Update" } else { "Save" }, Act::Save),
         };
         self.button(rect(x, y, third, 36), label, Click::Vault(act), true);
-        self.button(rect(x + third + 8, y, third, 36), "Not now", Click::Vault(Act::Later), false);
-        self.button(rect(x + 2 * (third + 8), y, third, 36), "Never", Click::Vault(Act::Never), false);
+        let more = if open && same {
+            [("Keep both", Act::Both), ("Not now", Act::Later)]
+        } else {
+            [("Not now", Act::Later), ("Never", Act::Never)]
+        };
+        for (i, (label, act)) in more.into_iter().enumerate() {
+            let left = x + (i as i32 + 1) * (third + 8);
+            self.button(rect(left, y, third, 36), label, Click::Vault(act), false);
+        }
         self.y = y + 38;
     }
     pub unsafe fn passwords(&mut self) {
@@ -913,6 +975,11 @@ mod tests {
         assert!(keep(&mut l, "https://a.example", "me", "2", 3));
         assert!(keep(&mut l, "https://a.example", "you", "3", 4));
         assert!(keep(&mut l, "https://b.a.example", "me", "3", 4));
+        // Both kept: a later change goes to the newer one.
+        let mut two = l.clone();
+        add(&mut two, "https://a.example", "me", "second", 5);
+        assert!(keep(&mut two, "https://a.example", "me", "third", 6));
+        assert_eq!((two.len(), two[0].pass.as_str(), two[3].pass.as_str()), (4, "2", "third"));
         assert_eq!((l.len(), l[0].pass.as_str(), l[2].id), (3, "2", 3));
     }
 }

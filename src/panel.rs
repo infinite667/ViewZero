@@ -135,6 +135,8 @@ enum Click {
     ImportStart,
     SiteDelete,
     ExtYes,
+    ExtSkip,
+    ExtAll,
     TorrentHere,
     TorrentNo,
     TorrentOther,
@@ -239,11 +241,21 @@ pub fn ask_extension() {
             y: px(BAR + 24),
         };
         ClientToScreen(hwnd(), &mut at);
-        let rows = e.access.len().min(8) as i32;
+        let rows = e.access.len().min(8) as i32 + (!e.added.is_empty()) as i32;
         show(NewExtension, at, px(460), px(200 + rows * 24), vec![]);
         if current().is_null() {
             extension::forget();
         }
+    }
+}
+// Another update waits for its own answer.
+fn next_extension() {
+    // The others stay while this window makes room for the next one.
+    UI.with_borrow_mut(|s| s.page = Menu);
+    if extension::asked().is_some() {
+        ask_extension();
+    } else {
+        open(Extensions);
     }
 }
 pub fn refresh_extensions() {
@@ -886,12 +898,15 @@ fn click(c: Click) {
         }
         Click::ExtYes => {
             extension::accept();
-            if extension::asked().is_some() {
-                // Another update waits for its own answer.
-                refresh();
-            } else {
-                open(Extensions);
-            }
+            next_extension();
+        }
+        Click::ExtSkip => {
+            extension::skip();
+            next_extension();
+        }
+        Click::ExtAll => {
+            extension::accept_all();
+            next_extension();
         }
         Click::ExtOpen(id) => ext_page(&id, |e| e.popup.clone(), false),
         Click::ExtOptions(id) => ext_page(&id, |e| e.options.clone(), true),
@@ -991,6 +1006,10 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
             if UI.with_borrow(|s| s.page == TabGroup) {
                 let id = UI.with_borrow(|s| s.group);
                 dispatch(Event::Tabs(Do::Name(id, field_text(0))));
+            }
+            // Another name can turn "Update" into "Save".
+            if UI.with_borrow(|s| s.page == SaveLogin) {
+                refresh();
             }
         }
         WM_CTLCOLOREDIT => {
@@ -1609,8 +1628,13 @@ impl Draw<'_> {
         let (x, w) = (self.x + 10, self.w - 20);
         let new = !extension::known(&e.id);
         self.g.glyph(rect(x - 4, 14, 36, 36), 0xea86, 20, accent());
-        let head = if new { "Add this extension?" } else { "Update this extension?" };
-        text(self.dc, rect(x + 38, 14, w - 38, 36), head, 18, 650, WHITE, false);
+        let left = extension::left();
+        let head = match (new, left) {
+            (true, _) => "Add this extension?".to_owned(),
+            (_, 1) => "Update this extension?".to_owned(),
+            (_, n) => format!("Update this extension? {n} are waiting"),
+        };
+        text(self.dc, rect(x + 38, 14, w - 38, 36), &head, 18, 650, WHITE, false);
         self.g.panel(rect(x, 60, w, 40), 10, CARD);
         let name = format!("{}   ·   {}", e.name, e.version);
         text(self.dc, rect(x + 13, 60, w - 26, 40), &name, 14, 550, WHITE, false);
@@ -1626,10 +1650,25 @@ impl Draw<'_> {
             text(self.dc, rect(x + 8, y, w - 8, 24), &line, 13, 400, MUTED, false);
             y += 24;
         }
-        let half = (w - 10) / 2;
-        let yes = if new { "Add extension" } else { "Update" };
-        self.button(rect(x, y + 10, half, 36), yes, Click::ExtYes, true);
-        self.button(rect(x + half + 10, y + 10, half, 36), "Cancel", Click::Hide, false);
+        if !e.added.is_empty() {
+            let line = format!("New in this version: {}", e.added.join(", "));
+            text(self.dc, rect(x + 2, y, w - 2, 24), &line, 13, 600, 0xffb453, false);
+            y += 24;
+        }
+        let list = if new {
+            vec![("Add extension", Click::ExtYes), ("Cancel", Click::Hide)]
+        } else if left > 1 && extension::easy() > 0 {
+            vec![("Update", Click::ExtYes), ("Update all", Click::ExtAll), ("Skip", Click::ExtSkip)]
+        } else if left > 1 {
+            vec![("Update", Click::ExtYes), ("Skip", Click::ExtSkip)]
+        } else {
+            vec![("Update", Click::ExtYes), ("Cancel", Click::ExtSkip)]
+        };
+        let n = list.len() as i32;
+        let part = (w - 10 * (n - 1)) / n;
+        for (i, (label, click)) in list.into_iter().enumerate() {
+            self.button(rect(x + i as i32 * (part + 10), y + 10, part, 36), label, click, i == 0);
+        }
         self.y = y + 46;
     }
     unsafe fn torrent(&mut self) {

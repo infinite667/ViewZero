@@ -65,6 +65,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - ViewZero adds a small script to each extension, so that it finds the tab in front. The script is `src/extension.js`.
 - An extension that only works when its own toolbar button is pressed, without a window, cannot be started. An extension that asks for access to a page only at that moment does not get it.
 - At each start ViewZero asks the Chrome Web Store whether newer versions exist, which tells the store the ids and versions of your extensions. A dot on the Extensions button shows that there are some. Nothing is downloaded before you press "Update". You can turn the check off on the About page.
+- With several updates, "Update all" installs those that ask for no new access. An update that wants more access shows what is new and always needs its own answer. "Skip" leaves one for later.
 
 ## Passwords
 
@@ -75,6 +76,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - It locks after 10 minutes without use of the PC, when Windows locks and when ViewZero closes. "Stay unlocked" turns the first two off. While it is unlocked, a program that controls your Windows account could read the passwords from memory. No password manager can prevent that.
 - ViewZero offers and fills passwords only on HTTPS pages and on localhost, only in the main page and not in frames, and only on the exact site they were saved for. "www." makes no difference. It never fills anything before you press "Fill in".
 - The script that finds sign-in forms is `src/login.js`. It runs in a world of its own that the page cannot see. It is not loaded when "Offer to save passwords" is off and nothing is saved.
+- After a sign-in with another password than the saved one, ViewZero asks: "Update", "Keep both" or "Not now". A login with another name is saved beside the first. A refused sign-in asks nothing.
 - A copied password stays out of the clipboard history and leaves the clipboard after 30 seconds.
 - "Import" reads the CSV file that other browsers export. That file is not encrypted, so delete it afterwards. "Back up" writes an encrypted file that opens on any PC with the master password.
 - Clearing browsing data keeps saved passwords.
