@@ -41,6 +41,8 @@ pub struct Shield {
     pub details: RefCell<BTreeMap<(String, &'static str), u32>>,
     pub cosmetic: Cell<usize>,
     no_images: Cell<bool>,
+    // The person silenced this tab.
+    pub muted: Cell<bool>,
     // Class names, IDs and hiding rules this page has been through already.
     seen: RefCell<HashSet<String>>,
     navigation: Cell<u64>,
@@ -188,7 +190,7 @@ impl Shield {
                     let settings = web.Settings()?;
                     settings.SetIsScriptEnabled(!permit::blocked(&url, "javascript"))?;
                     state.no_images.set(permit::blocked(&url, "images"));
-                    web.cast::<ICoreWebView2_8>()?.SetIsMuted(permit::blocked(&url, "sound"))?;
+                    web.cast::<ICoreWebView2_8>()?.SetIsMuted(state.muted.get() || permit::blocked(&url, "sound"))?;
                     *state.host.borrow_mut() = hostname(&url);
                     *state.origin.borrow_mut() = url;
                     state.navigation.set(state.navigation.get().wrapping_add(1));

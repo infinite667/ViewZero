@@ -2,8 +2,8 @@ use super::*;
 use windows::Win32::System::Com::IStream;
 use windows_sys::Win32::UI::Shell::SHCreateMemStream;
 use Action::*;
-const BG: u32 = 0x0e0d13;
-const PANEL: u32 = 0x1a1921;
+pub(super) const BG: u32 = 0x0e0d13;
+pub(super) const PANEL: u32 = 0x1a1921;
 pub(super) const THEMES: [(&str, u32, u32); 12] = [
     ("Darkus", 0xaf86ff, 0x8052ef),
     ("Ocean", 0x61caff, 0x2464d9),
@@ -281,6 +281,9 @@ impl Canvas {
         SelectObject(self.dc, old);
         DeleteObject(f);
     }
+    pub(super) unsafe fn image(&self, icon: *mut gp::GpBitmap, x: i32, y: i32, n: i32) {
+        gp::GdipDrawImageRectI(self.g, icon.cast(), px(x), px(y), px(n), px(n));
+    }
     unsafe fn google(&self, x: i32, y: i32) {
         for (a, b, c) in [
             (40., 108., 0x34a853),
@@ -440,12 +443,12 @@ impl Screen {
             .iter()
             .position(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom)
     }
-    fn add(&mut self, r: RECT, action: Action) -> bool {
+    pub(super) fn add(&mut self, r: RECT, action: Action) -> bool {
         let hot = self.hover == Some(self.hits.len());
         self.hits.push((r, action));
         hot
     }
-    unsafe fn button(&mut self, g: &Canvas, r: RECT, action: Action, code: u16, size: i32) {
+    pub(super) unsafe fn button(&mut self, g: &Canvas, r: RECT, action: Action, code: u16, size: i32) {
         let hot = self.add(r, action);
         if hot {
             g.panel(
@@ -461,7 +464,7 @@ impl Screen {
         g.glyph(r, code, size, if hot { WHITE } else { 0xd6d2e1 });
     }
     unsafe fn paint(&mut self, dc: HDC, w: i32, h: i32) {
-        self.hits.clear();
+        self.last = self.hits.drain(..).map(|h| h.1).collect();
         SetBkMode(dc, TRANSPARENT as i32);
         if self.home && self.photo {
             Wallpaper::draw(&mut self.wallpaper, dc, w, h);
@@ -472,42 +475,7 @@ impl Screen {
         }
         g.panel(rect(0, 0, w, 40), 0, BG);
         g.panel(rect(0, 40, w, BAR - 40), 0, PANEL);
-        let cap = ((w - 208) / 129).max(1) as usize;
-        let start = (self.at + 1).saturating_sub(cap);
-        let tw = ((w - 208) / self.labels.len().min(cap).max(1) as i32).min(228);
-        let mut x = 7;
-        for i in start..(start + cap).min(self.labels.len()) {
-            let hot = self.add(rect(x, 5, tw - 34, 32), Run(Select(i)));
-            if i == self.at || hot {
-                g.panel(
-                    rect(x, 5, tw - 3, 32),
-                    9,
-                    if i == self.at { 0x302c3e } else { PANEL },
-                );
-            }
-            if i == self.at {
-                g.panel(rect(x + tw / 2 - 16, 35, 32, 3), 2, accent());
-            }
-            g.mark(x + 11, 12, 18);
-            text(
-                dc,
-                rect(x + 39, 4, tw - 75, 33),
-                &self.labels[i],
-                13,
-                500,
-                if self.at == i { WHITE } else { 0xc7c1d8 },
-                false,
-            );
-            self.button(
-                &g,
-                rect(x + tw - 32, 9, 24, 24),
-                Run(CloseAt(i)),
-                0xe711,
-                10,
-            );
-            x += tw;
-        }
-        self.button(&g, rect(x + 3, 6, 30, 30), Run(New), 0xe710, 14);
+        self.strip(&g, dc, w);
         for (i, (action, code)) in [
             (Min, 0xe921),
             (

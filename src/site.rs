@@ -10,6 +10,10 @@ use windows_sys::Win32::{System::DataExchange::COPYDATASTRUCT, UI::Shell::ShellE
 
 pub struct Popup {
     pub url: String,
+    // The page that opened it.
+    pub opener: u64,
+    // Opened with Ctrl, so the page in front stays.
+    pub behind: bool,
     from: String,
     args: ICoreWebView2NewWindowRequestedEventArgs,
     deferral: ICoreWebView2Deferral,
@@ -431,8 +435,11 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
                 }
             }
             let deferral = a.GetDeferral()?;
+            let held = |key: u16| GetAsyncKeyState(key as i32) < 0;
             post(Event::Popup(Popup {
                 url,
+                opener: id,
+                behind: held(VK_CONTROL) && !held(VK_SHIFT) && GetForegroundWindow() == hwnd(),
                 from,
                 args: a,
                 deferral,
@@ -566,6 +573,8 @@ pub fn refused(http: i32) -> &'static str {
 // ---- Right-click menu. The engine says what belongs in it, and ViewZero draws it.
 #[derive(Clone)]
 pub enum Pick {
+    Tabs(Do),
+    Reopen,
     Engine(i32),
     Tool(u32),
     More(Vec<Entry>),

@@ -161,7 +161,7 @@ fn lists(what: u8, from: u64) {
     if what & HISTORY != 0 {
         kinds.push("history");
         // The tabs to open again are addresses too.
-        store::clear("session");
+        store::forget_session();
         crate::browser::forget_closed();
     }
     if what & DOWNLOADS != 0 {

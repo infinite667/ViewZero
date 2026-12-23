@@ -444,7 +444,7 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
     }
     0
 }
-unsafe fn measure(dc: HDC, s: &str, size: i32, weight: i32) -> i32 {
+pub unsafe fn measure(dc: HDC, s: &str, size: i32, weight: i32) -> i32 {
     let f = font(size, weight);
     let old = SelectObject(dc, f);
     let words: Vec<u16> = s.encode_utf16().collect();

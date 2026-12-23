@@ -66,6 +66,7 @@ impl Db {
         CREATE TABLE IF NOT EXISTS library (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, value TEXT NOT NULL, added INTEGER DEFAULT (strftime('%s','now')), UNIQUE(kind,value));
         CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);");
         db.run("CREATE TABLE IF NOT EXISTS sites (site TEXT NOT NULL, kind TEXT NOT NULL, allow INTEGER NOT NULL, PRIMARY KEY(site,kind));");
+        db.run("CREATE TABLE IF NOT EXISTS tabs (n INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT, pinned INTEGER, grp INTEGER, front INTEGER); CREATE TABLE IF NOT EXISTS groups (id INTEGER PRIMARY KEY, name TEXT, color INTEGER, folded INTEGER);");
         // Older versions did not keep these. They fail when they are there already.
         db.run("ALTER TABLE library ADD COLUMN title TEXT;");
         db.run("ALTER TABLE library ADD COLUMN visits INTEGER;");
@@ -461,27 +462,56 @@ pub fn set_theme(i: usize) {
         i.min(11)
     ));
 }
-pub fn save_session(urls: Vec<String>) {
+pub fn save_session(s: Session) {
     if private() || !pref("restore") {
         return;
     }
-    let mut sql = String::from("BEGIN IMMEDIATE; DELETE FROM library WHERE kind='session';");
-    for url in urls.into_iter().take(60).rev().filter(|u| allowed(u)) {
-        sql.push_str(&format!(
-            "INSERT OR REPLACE INTO library(kind,value) VALUES('session',{});",
-            quote(&url)
-        ));
+    let mut sql = String::from("BEGIN IMMEDIATE; DELETE FROM library WHERE kind='session'; DELETE FROM tabs; DELETE FROM groups;");
+    // The tab in front is always among those that are kept.
+    let from = s.at.saturating_sub(199);
+    for (i, (url, title, pinned, group)) in s.tabs.iter().enumerate().skip(from).take(200) {
+        if allowed(url) {
+            let (url, title, front) = (quote(url), quote(title), i == s.at);
+            sql += &format!("INSERT INTO tabs VALUES({i},{url},{title},{},{group},{});", *pinned as i32, front as i32);
+        }
     }
-    sql.push_str("COMMIT;");
-    query(&sql);
+    for g in &s.groups {
+        sql += &format!("INSERT INTO groups VALUES({},{},{},{});", g.id, quote(&g.name), g.color, g.folded as i32);
+    }
+    query(&(sql + "COMMIT;"));
 }
-pub fn session() -> Vec<String> {
+pub fn forget_session() {
+    query("DELETE FROM library WHERE kind='session'; DELETE FROM tabs; DELETE FROM groups; PRAGMA wal_checkpoint(TRUNCATE);");
+}
+pub fn session() -> Session {
     if private() || !pref("restore") || std::env::args_os().len() > 1 {
-        return vec![];
+        return Session::default();
     }
-    rows("session")
-        .into_iter()
-        .map(|r| r[1].clone())
-        .filter(|u| allowed(u))
-        .collect()
+    let mut s = Session::default();
+    for r in query("SELECT url,title,pinned,grp,front FROM tabs ORDER BY n") {
+        if allowed(&r[0]) {
+            if r[4] == "1" {
+                s.at = s.tabs.len();
+            }
+            s.tabs.push((r[0].clone(), r[1].clone(), r[2] == "1", r[3].parse().unwrap_or(0)));
+        }
+    }
+    for r in query("SELECT id,name,color,folded FROM groups") {
+        s.groups.push(Group {
+            id: r[0].parse().unwrap_or(0),
+            name: r[1].clone(),
+            color: r[2].parse().unwrap_or(0),
+            folded: r[3] == "1",
+        });
+    }
+    if s.tabs.is_empty() {
+        // Older versions saved only addresses.
+        s.tabs = rows("session")
+            .into_iter()
+            .filter(|r| allowed(&r[1]))
+            .map(|r| (r[1].clone(), String::new(), false, 0))
+            .collect();
+    }
+    s
 }
+

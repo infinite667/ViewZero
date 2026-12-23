@@ -170,8 +170,9 @@ impl View {
         }
     }
     // A site can be silenced in its settings.
-    pub fn sound(&self) {
-        let quiet = permit::blocked(&self.shield.address(), "sound");
+    pub fn sound(&self, muted: bool) {
+        self.shield.muted.set(muted);
+        let quiet = muted || permit::blocked(&self.shield.address(), "sound");
         unsafe {
             let _ = self.web.cast::<ICoreWebView2_8>().and_then(|w| w.SetIsMuted(quiet));
         }
@@ -232,6 +233,7 @@ impl View {
             &mut token,
         )?;
         site::install(w, id, &self.shield)?;
+        strip::install(w, id)?;
         let v = w.cast::<ICoreWebView2_18>()?;
         actions::install(&v)?;
         let shield = self.shield.clone();
@@ -400,7 +402,7 @@ fn complete(env: Option<ICoreWebView2Environment>) {
         extension::failed();
     }
 }
-pub fn restore() -> Vec<String> {
+pub fn restore() -> Session {
     store::session()
 }
 pub fn create(id: u64) {
@@ -456,6 +458,8 @@ fn warm() {
     }
 }
 
+#[path = "strip.rs"]
+mod strip;
 #[path = "darkus.rs"]
 mod darkus;
 use darkus::*;
@@ -467,6 +471,9 @@ const FIELD: u32 = 0x191821;
 #[derive(Clone, Copy)]
 enum Action {
     Run(Command),
+    // The name of a tab group, and the speaker on a tab.
+    Folder(u32),
+    Sound(usize),
     Go,
     Protect,
     Min,
@@ -483,7 +490,9 @@ struct Screen {
     shortcuts: bool,
     duck: bool,
     shield: Option<Rc<Shield>>,
-    labels: Vec<String>,
+    strip: strip::Strip,
+    // What was under each place before the last drawing began.
+    last: Vec<Action>,
     at: usize,
     home: bool,
     insecure: bool,
@@ -579,7 +588,7 @@ fn redraw() {
 pub fn render(b: &Browser, update: bool) {
     let t = b.current();
     SCREEN.with_borrow_mut(|s| {
-        s.labels = b.tabs.iter().map(Tab::label).collect();
+        s.strip.set(b);
         s.at = b.at;
         s.controller = t.view.as_ref().map(|v| v.ctrl.clone());
         s.shield = t.view.as_ref().map(|v| v.shield.clone());
@@ -685,6 +694,8 @@ unsafe fn act(a: Action) {
     match a{
         Action::Protect=>panel::open(panel::Page::Shield),
         Action::Go=>submit(SEARCH.get()),
+        Action::Folder(id)=>dispatch(Event::Tabs(Do::Fold(id))),
+        Action::Sound(i)=>if let Some(key)=SCREEN.with_borrow(|s|s.strip.tabs.get(i).map(|t|t.key)){dispatch(Event::Tabs(Do::Mute(key)))},
         Action::Min=>{ShowWindow(hwnd(),SW_MINIMIZE);}
         Action::Max=>{ShowWindow(hwnd(),if IsZoomed(hwnd())!=0{SW_RESTORE}else{SW_MAXIMIZE});}
         Action::Exit=>quit(),
@@ -911,9 +922,35 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 dispatch(e)
             }
         }
+        WM_CAPTURECHANGED if lp as HWND != win => {
+            strip::release();
+        }
+        WM_MOUSEWHEEL => {
+            let mut at = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+            ScreenToClient(win, &mut at);
+            if at.y < px(40) {
+                strip::wheel((wp >> 16) as i16 as i32);
+            }
+        }
+        WM_LBUTTONDOWN | WM_RBUTTONUP => {
+            let mut at = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
+            let action = SCREEN.with_borrow(|s| s.hit(at.x, at.y).map(|i| s.hits[i].1));
+            if msg == WM_LBUTTONDOWN {
+                strip::press(at.x, action);
+            } else {
+                ClientToScreen(win, &mut at);
+                strip::menu(action, at);
+            }
+        }
         WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP => {
             let x = lp as i16 as i32;
             let y = (lp >> 16) as i16 as i32;
+            if msg == WM_MOUSEMOVE && strip::moved(x) {
+                return 0;
+            }
+            if msg == WM_LBUTTONUP && strip::release() {
+                return 0;
+            }
             let (idx, action) = SCREEN.with_borrow(|s| {
                 let i = s.hit(x, y);
                 (i, i.map(|i| s.hits[i].1))
@@ -937,7 +974,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                     SetCursor(LoadCursorW(null_mut(), IDC_HAND));
                 }
             } else if msg == WM_MBUTTONUP {
-                if let Some(Action::Run(Select(i) | CloseAt(i))) = action {
+                if let Some(Action::Run(Select(i) | CloseAt(i)) | Action::Sound(i)) = action {
                     command(CloseAt(i))
                 }
             } else if let Some(a) = action {
@@ -1124,6 +1161,7 @@ pub fn run() {
         site::shutdown();
         POSTED.take();
         SCREEN.take();
+        strip::forget();
         ENV.take();
         for f in fonts {
             DeleteObject(f);

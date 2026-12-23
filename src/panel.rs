@@ -25,6 +25,8 @@ pub enum Page {
     // The menu at the left of the address, and everything about one site.
     Site,
     SiteSettings,
+    // The name and colour of a tab group.
+    TabGroup,
     Shield,
     Appearance,
     Performance,
@@ -116,6 +118,7 @@ enum Click {
     SiteOpen(Option<String>),
     SiteSet(&'static str, permit::Choice),
     SiteReset,
+    Tabs(Do),
     ImportOpen(u8),
     ImportPick(usize),
     ImportTick(u8),
@@ -144,11 +147,13 @@ struct Panel {
     since: i64,
     // The part of the site menu that shows.
     tab: u8,
+    group: u32,
 }
 thread_local! {static UI:RefCell<Panel>=RefCell::default();}
 // The button on the page of the Chrome Web Store.
 pub const ADD: u32 = 200;
 pub const SITE: u32 = 201;
+pub const TABS: u32 = 202;
 fn current() -> HWND {
     UI.with_borrow(|s| s.win)
 }
@@ -234,6 +239,89 @@ pub fn ask_extension() {
 pub fn refresh_extensions() {
     if UI.with_borrow(|s| s.page == Extensions) {
         fit();
+        refresh();
+    }
+}
+// ---- Text fields. Windows draws them, so typing, selecting and pasting work as everywhere.
+thread_local! {static FIELDS: RefCell<Vec<(HWND, HFONT)>> = const { RefCell::new(vec![]) };}
+unsafe fn add_field(value: &str, secret: bool, most: usize) {
+    let win = CreateWindowExW(
+        0,
+        wide("EDIT").as_ptr(),
+        wide(value).as_ptr(),
+        WS_CHILD | (ES_AUTOHSCROLL | if secret { ES_PASSWORD } else { 0 }) as u32,
+        0,
+        0,
+        10,
+        10,
+        current(),
+        null_mut(),
+        GetModuleHandleW(null()),
+        null(),
+    );
+    let f = font(15, 400);
+    SendMessageW(win, WM_SETFONT, f as usize, 1);
+    SendMessageW(win, 0xc5, most, 0);
+    if secret {
+        SendMessageW(win, 0xcc, 0x2022, 0);
+    }
+    SetWindowSubclass(win, Some(field_proc), 2, 0);
+    FIELDS.with_borrow_mut(|l| l.push((win, f)));
+}
+fn field(i: usize) -> HWND {
+    FIELDS.with_borrow(|l| l.get(i).map_or(null_mut(), |f| f.0))
+}
+fn field_text(i: usize) -> String {
+    unsafe {
+        let win = field(i);
+        if win.is_null() {
+            return String::new();
+        }
+        let mut buf = vec![0u16; GetWindowTextLengthW(win) as usize + 1];
+        let n = GetWindowTextW(win, buf.as_mut_ptr(), buf.len() as i32);
+        let text = String::from_utf16_lossy(&buf[..n as usize]);
+        buf.fill(0);
+        text
+    }
+}
+unsafe extern "system" fn field_proc(win: HWND, m: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
+    // These belong to the whole panel, and the field would only beep.
+    if m == WM_CHAR && matches!(w, 9 | 13 | 27) {
+        return 0;
+    }
+    if m == WM_KEYDOWN && matches!(w, 9 | 13 | 27) {
+        PostMessageW(GetParent(win), FIELD_KEY, w, 0);
+        return 0;
+    }
+    if m == WM_KEYDOWN && w == 65 && GetKeyState(VK_CONTROL as i32) < 0 {
+        SendMessageW(win, 0xb1, 0, -1);
+        return 0;
+    }
+    DefSubclassProc(win, m, w, l)
+}
+const FIELD_KEY: u32 = WM_APP + 1;
+unsafe fn next_field(back: bool) {
+    let list: Vec<HWND> = FIELDS.with_borrow(|l| l.iter().map(|f| f.0).collect());
+    let list: Vec<HWND> = list.into_iter().filter(|f| IsWindowVisible(*f) != 0).collect();
+    if let Some(i) = list.iter().position(|f| *f == GetFocus()) {
+        let n = list.len();
+        let next = list[if back { i + n - 1 } else { i + 1 } % n];
+        SetFocus(next);
+        SendMessageW(next, 0xb1, 0, -1);
+    }
+}
+pub fn group(id: u32) {
+    let Some(chip) = strip::group(id) else { return };
+    unsafe {
+        hide();
+        let (w, _) = dimensions();
+        let mut at = POINT { x: px(strip::chip_place(id).clamp(4, (w - 312).max(4))), y: px(42) };
+        ClientToScreen(hwnd(), &mut at);
+        show(TabGroup, at, px(304), px(274), vec![]);
+        UI.with_borrow_mut(|s| s.group = id);
+        add_field(&chip.group.name, false, 40);
+        SetFocus(field(0));
+        SendMessageW(field(0), 0xb1, 0, -1);
         refresh();
     }
 }
@@ -453,7 +541,7 @@ unsafe fn show(p: Page, pos: POINT, w: i32, h: i32, entries: Vec<site::Entry>) {
             WS_EX_TOOLWINDOW,
             windows::core::w!("ViewZeroPanel").0,
             windows::core::w!("ViewZero").0,
-            WS_POPUP,
+            WS_POPUP | WS_CLIPCHILDREN,
             pos.x,
             pos.y,
             w,
@@ -514,6 +602,7 @@ pub fn tool(key: u32) {
         }
         83 => api::screenshot(),
         89 => open(Extensions),
+        TABS => open(Tabs),
         SITE => {
             if let Some(site) = permit::site(&api::address()) {
                 permit::open(Some(site));
@@ -596,7 +685,7 @@ fn click(c: Click) {
         Click::Toggle(key) => {
             store::flip(key);
             if key == "restore" && !store::pref(key) {
-                store::clear("session");
+                store::forget_session();
             }
             SCREEN.with_borrow_mut(|s| s.options());
             redraw();
@@ -631,6 +720,12 @@ fn click(c: Click) {
         Click::ImportPick(i) => import::pick(i),
         Click::ImportTick(what) => import::tick(what),
         Click::ImportStart => import::start(),
+        Click::Tabs(what) => {
+            if !matches!(what, Do::Color(..)) {
+                hide();
+            }
+            dispatch(Event::Tabs(what));
+        }
         Click::SiteReset => {
             store::reset_site(permit::current().as_deref());
             crate::browser::sound();
@@ -713,6 +808,25 @@ fn click(c: Click) {
                 site::Pick::Engine(id) => {
                     site::close_menu(Some(id));
                     hide();
+                }
+                site::Pick::Tabs(what) => {
+                    hide();
+                    let new = match what {
+                        Do::Join(key, 0) => Some(key),
+                        _ => None,
+                    };
+                    dispatch(Event::Tabs(what));
+                    // A new group asks for its name.
+                    if let Some(key) = new {
+                        let id = SCREEN.with_borrow(|s| {
+                            s.strip.tabs.iter().find(|t| t.key == key).map_or(0, |t| t.group)
+                        });
+                        group(id);
+                    }
+                }
+                site::Pick::Reopen => {
+                    hide();
+                    command(Reopen);
                 }
                 site::Pick::Tool(key) => {
                     hide();
@@ -820,6 +934,13 @@ fn ext_page(id: &str, page: fn(&extension::Extension) -> Option<String>, large: 
         extension::show(id, &page, large);
     }
 }
+const INPUT: u32 = 0x1d1a26;
+// Enter in a text field.
+fn entered() {
+    if UI.with_borrow(|s| s.page) == TabGroup {
+        hide();
+    }
+}
 unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         WM_ACTIVATE if w & 65535 == 0
@@ -828,7 +949,30 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
             && !(cfg!(debug_assertions) && std::env::var_os("VZ_KEEP_OPEN").is_some()) => {
             PostMessageW(win, WM_CLOSE, 0, 0);
         }
+        WM_COMMAND if w >> 16 == EN_CHANGE as usize => {
+            if UI.with_borrow(|s| s.page == TabGroup) {
+                let id = UI.with_borrow(|s| s.group);
+                dispatch(Event::Tabs(Do::Name(id, field_text(0))));
+            }
+        }
+        WM_CTLCOLOREDIT => {
+            let dc = w as HDC;
+            SetTextColor(dc, rgb(0xf8f6ff));
+            SetBkColor(dc, rgb(INPUT));
+            SetDCBrushColor(dc, rgb(INPUT));
+            return GetStockObject(DC_BRUSH) as isize;
+        }
+        FIELD_KEY => match w {
+            9 => next_field(GetKeyState(VK_SHIFT as i32) < 0),
+            27 => hide(),
+            _ => entered(),
+        },
         WM_DESTROY => {
+            if UI.with_borrow(|s| s.win == win) {
+                for (_, f) in FIELDS.take() {
+                    DeleteObject(f);
+                }
+            }
             if UI.with_borrow(|s| s.win == win && s.page == Torrent) {
                 torrent::forget();
             }
@@ -1020,6 +1164,7 @@ impl Panel {
             Notes => d.notes(),
             Site => d.site(),
             Import => d.import(),
+            TabGroup => d.tab_group(),
             Shield => d.shield(),
             _ => d.dashboard(w),
         }
@@ -1202,6 +1347,39 @@ impl Draw<'_> {
             self.info("No extensions yet. Open one in the store,");
             self.info("then press \"Add to ViewZero\" there.");
         }
+    }
+    // Puts a text field in its place. The box around it is drawn here.
+    unsafe fn place(&mut self, i: usize, r: RECT) {
+        let win = field(i);
+        let on = GetFocus() == win;
+        self.g.panel(r, 9, if on { accent() } else { 0x46405a });
+        let inner = RECT { left: r.left + px(1), top: r.top + px(1), right: r.right - px(1), bottom: r.bottom - px(1) };
+        self.g.panel(inner, 8, INPUT);
+        let high = px(21);
+        let y = (r.top + r.bottom - high) / 2;
+        MoveWindow(win, r.left + px(11), y, r.right - r.left - px(22), high, 0);
+        ShowWindow(win, SW_SHOWNA);
+    }
+    unsafe fn tab_group(&mut self) {
+        let id = self.s.group;
+        let Some(chip) = strip::group(id) else { return };
+        let (x, w) = (self.x, self.w);
+        text(self.dc, rect(x + 4, 8, w, 26), "Group name", 13, 600, MUTED, false);
+        self.place(0, rect(x, 36, w, 36));
+        for (i, c) in strip::COLORS.into_iter().enumerate() {
+            let step = w / 8;
+            let r = rect(x + i as i32 * step + (step - 24) / 2, 84, 24, 24);
+            self.hit(r, Click::Tabs(Do::Color(id, i as u8)));
+            self.g.panel(r, 12, c);
+            if chip.group.color as usize == i {
+                self.g.glyph(r, 0xe73e, 12, 0x15131c);
+            }
+        }
+        self.y = 118;
+        self.separator();
+        self.entry(0xe710, "New tab in this group", 0, Click::Tabs(Do::Add(id)));
+        self.entry(0xe738, "Ungroup", 0, Click::Tabs(Do::Ungroup(id)));
+        self.entry(0xe711, "Close group", 0, Click::Tabs(Do::CloseGroup(id)));
     }
     unsafe fn tick(&mut self, y: i32, on: bool) {
         let x = self.x;
@@ -2170,11 +2348,16 @@ impl Draw<'_> {
             }
             Downloads | Torrents | History | Bookmarks => self.library(),
             Tabs => {
-                for (i, label) in SCREEN.with_borrow(|s| s.labels.clone()).iter().enumerate() {
+                let (tabs, chips) = SCREEN.with_borrow(|s| (s.strip.tabs.clone(), s.strip.chips.clone()));
+                for (i, tab) in tabs.iter().enumerate() {
                     let active = SCREEN.with_borrow(|s| s.at == i);
+                    let group = chips.iter().find(|c| c.group.id == tab.group && !c.group.name.is_empty());
                     self.option(
-                        label,
-                        &format!("Tab {}", i + 1),
+                        &tab.name,
+                        &match group {
+                            Some(c) => format!("Tab {}   ·   {}", i + 1, c.group.name),
+                            None => format!("Tab {}", i + 1),
+                        },
                         if active { "Current" } else { "Switch" },
                         Click::Cmd(Select(i)),
                         active,

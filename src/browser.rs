@@ -1,6 +1,13 @@
 use crate::platform::{self, View};
 use std::{cell::RefCell, collections::VecDeque};
 use url::Url;
+#[cfg(windows)]
+#[path = "groups.rs"]
+mod groups;
+#[cfg(windows)]
+pub use groups::{Do, Group, Session};
+#[cfg(not(windows))]
+pub struct Group;
 
 pub fn private() -> bool {
     static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -142,25 +149,45 @@ pub enum Event {
     #[cfg(windows)]
     ViewSource(String),
     CloseId(u64),
+    #[cfg(windows)]
+    Tabs(Do),
+    // A page began or stopped to play sound.
+    #[cfg(windows)]
+    Playing(u64, bool),
     Sweep(std::time::Duration),
     // Draw again, because a title or bookmark changed.
     #[cfg(not(windows))]
     Refresh,
     Start,
 }
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Tab {
     pub url: String,
     pub view: Option<View>,
     pub generation: u64,
     pub error: Option<&'static str>,
-    title: String,
+    pub title: String,
     // A popup is navigated by the page that opened it, not by its address.
     popup: bool,
     hidden: Option<std::time::Instant>,
+    // Stays the same while the tab moves and its page is unloaded.
+    pub key: u64,
+    opener: u64,
+    pub pinned: bool,
+    pub muted: bool,
+    pub playing: bool,
+    pub group: u32,
 }
 impl Tab {
     fn blank() -> Self {
+        static KEYS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Self {
+            key: KEYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            opener: 0,
+            pinned: false,
+            muted: false,
+            playing: false,
+            group: 0,
             url: String::new(),
             view: None,
             generation: 0,
@@ -170,7 +197,14 @@ impl Tab {
             hidden: None,
         }
     }
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn label(&self) -> String {
+        if self.url.is_empty() {
+            return "New tab".into();
+        }
+        format!("{}{}", if self.generation == 0 { "○ " } else { "" }, self.name())
+    }
+    pub fn name(&self) -> String {
         if self.url.is_empty() {
             return "New tab".into();
         }
@@ -183,16 +217,14 @@ impl Tab {
         } else {
             &self.title
         };
-        format!(
-            "{}{}",
-            if self.generation == 0 { "○ " } else { "" },
-            if name.is_empty() { "New window" } else { name }
-        )
+        if name.is_empty() { "New window" } else { name }.into()
     }
 }
 pub struct Browser {
     pub tabs: Vec<Tab>,
     pub at: usize,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub groups: Vec<Group>,
     serial: u64,
     closed: Vec<String>,
 }
@@ -201,6 +233,7 @@ impl Browser {
         Self {
             tabs: vec![Tab::blank()],
             at: 0,
+            groups: vec![],
             serial: 0,
             closed: vec![],
         }
@@ -219,6 +252,8 @@ impl Browser {
             self.tabs[self.at].hidden = Some(std::time::Instant::now());
             self.at = at;
         }
+        #[cfg(windows)]
+        self.unfold();
         let tab = &mut self.tabs[at];
         tab.hidden = None;
         if let Some(v) = &tab.view {
@@ -235,6 +270,7 @@ impl Browser {
     }
     fn close(&mut self, n: usize) {
         let tab = self.tabs.remove(n);
+        let front = n == self.at;
         if allowed(&tab.url) {
             self.closed.push(tab.url.clone());
             if self.closed.len() > 25 {
@@ -249,6 +285,19 @@ impl Browser {
             return;
         }
         self.at = self.at.min(self.tabs.len() - 1);
+        // Back to the page that opened this one.
+        if front && tab.opener != 0 {
+            if let Some(i) = self.tabs.iter().position(|t| t.key == tab.opener) {
+                self.at = i;
+            }
+        }
+        #[cfg(windows)]
+        {
+            if front && self.folded(self.at) {
+                self.at = self.beside(true);
+            }
+            self.arrange();
+        }
         self.activate(self.at);
     }
     fn input(&mut self, s: &str) {
@@ -277,16 +326,12 @@ impl Browser {
                 focus = true;
                 #[cfg(windows)]
                 {
-                    let saved = platform::requested().map_or_else(platform::restore, |u| vec![u]);
-                    if !saved.is_empty() {
-                        self.tabs = saved
-                            .into_iter()
-                            .map(|url| Tab {
-                                url,
-                                ..Tab::blank()
-                            })
-                            .collect();
-                        self.activate(0);
+                    let saved = platform::requested().map_or_else(platform::restore, |u| Session {
+                        tabs: vec![(u, String::new(), false, 0)],
+                        ..Session::default()
+                    });
+                    if !saved.tabs.is_empty() {
+                        self.load(saved);
                         focus = false;
                     }
                 }
@@ -349,11 +394,21 @@ impl Browser {
                     self.input(&url);
                 }
                 Home => {
-                    self.tabs[self.at] = Tab::blank();
+                    let old = &self.tabs[self.at];
+                    self.tabs[self.at] = Tab {
+                        key: old.key,
+                        pinned: old.pinned,
+                        group: old.group,
+                        ..Tab::blank()
+                    };
                     focus = true;
                 }
                 Select(n) => self.activate(n),
+                #[cfg(windows)]
+                Next | Previous => self.activate(self.beside(matches!(cmd, Next))),
+                #[cfg(not(windows))]
                 Next => self.activate((self.at + 1) % self.tabs.len()),
+                #[cfg(not(windows))]
                 Previous => self.activate((self.at + self.tabs.len() - 1) % self.tabs.len()),
                 Link(i) => {
                     if let Some((_, url)) = LINKS.get(i) {
@@ -366,6 +421,7 @@ impl Browser {
                             t.generation = 0;
                             t.view = None;
                             t.error = None;
+                            t.playing = false;
                         }
                     }
                     update = false;
@@ -395,6 +451,10 @@ impl Browser {
                 v.visible(i == self.at);
                 if !std::mem::take(&mut t.popup) {
                     v.navigate(&t.url);
+                }
+                #[cfg(windows)]
+                if t.muted {
+                    v.sound(true);
                 }
                 t.view = Some(v);
                 update = i == self.at;
@@ -440,13 +500,41 @@ impl Browser {
             Event::Popup(p) => {
                 self.serial += 1;
                 let id = self.serial;
-                self.tabs.push(Tab {
+                let mut tab = Tab {
                     url: p.url.clone(),
                     generation: id,
                     popup: true,
                     ..Tab::blank()
-                });
-                self.activate(self.tabs.len() - 1);
+                };
+                #[cfg(windows)]
+                {
+                    // Beside the page that opened it, behind the others from that page.
+                    let from = self.tabs.iter().position(|t| t.generation == p.opener).unwrap_or(self.at);
+                    let page = &self.tabs[from];
+                    (tab.opener, tab.group) = (page.key, page.group);
+                    let mut at = from + 1;
+                    while self.tabs.get(at).is_some_and(|t| t.pinned || t.opener == tab.opener) {
+                        at += 1;
+                    }
+                    tab.hidden = Some(std::time::Instant::now());
+                    self.tabs.insert(at, tab);
+                    if at <= self.at {
+                        self.at += 1;
+                    }
+                    let key = self.tabs[at].key;
+                    self.arrange();
+                    if p.behind {
+                        update = false;
+                    } else {
+                        self.activate(self.place(key).unwrap_or(self.at));
+                    }
+                }
+                #[cfg(not(windows))]
+                {
+                    tab.opener = 0;
+                    self.tabs.push(tab);
+                    self.activate(self.tabs.len() - 1);
+                }
                 platform::popup(id, p);
                 platform::create(id);
             }
@@ -527,6 +615,25 @@ impl Browser {
                     return;
                 }
             }
+            #[cfg(windows)]
+            Event::Tabs(what) => {
+                let front = self.current().key;
+                let add = matches!(what, Do::Add(_));
+                if !self.arranged(what) {
+                    return;
+                }
+                // Typed text in the address bar stays while tabs only move.
+                update = self.current().key != front;
+                focus = add;
+            }
+            #[cfg(windows)]
+            Event::Playing(id, on) => {
+                let Some(t) = self.tabs.iter_mut().find(|t| t.generation == id) else {
+                    return;
+                };
+                t.playing = on;
+                update = false;
+            }
             Event::Sweep(limit) => {
                 let mut changed = false;
                 for (i, t) in self.tabs.iter_mut().enumerate() {
@@ -576,7 +683,7 @@ pub fn dispatch(event: Event) {
 pub fn sound() {
     STATE.with(|s| {
         if let Ok(b) = s.try_borrow() {
-            b.tabs.iter().filter_map(|t| t.view.as_ref()).for_each(View::sound);
+            b.tabs.iter().filter_map(|t| Some((t.view.as_ref()?, t.muted))).for_each(|(v, m)| v.sound(m));
         }
     });
 }
@@ -584,17 +691,8 @@ pub fn command(cmd: Command) {
     dispatch(Event::Cmd(cmd));
 }
 #[cfg(windows)]
-pub fn session() -> Vec<String> {
-    STATE.with_borrow(|b| {
-        b.tabs
-            .iter()
-            .cycle()
-            .skip(b.at)
-            .take(b.tabs.len())
-            .filter(|t| !t.url.is_empty())
-            .map(|t| t.url.clone())
-            .collect()
-    })
+pub fn session() -> Session {
+    STATE.with_borrow(Browser::save)
 }
 #[cfg(windows)]
 pub fn forget_closed() {
