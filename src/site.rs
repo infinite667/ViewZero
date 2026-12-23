@@ -105,6 +105,16 @@ pub unsafe fn prompts() {
     }
 }
 // Earlier versions stored a permanent "deny" in the profile, which would hide the question.
+// Forgets what the person allowed for sites in this window.
+pub fn forget() {
+    ALLOW_HTTP.take();
+    MIGRATED.set(false);
+    let profile = actions::page()
+        .and_then(|p| unsafe { p.cast::<ICoreWebView2_13>().and_then(|p| p.Profile()).ok() });
+    if let Some(p) = profile {
+        unsafe { reset_saved(&p) };
+    }
+}
 unsafe fn reset_saved(profile: &ICoreWebView2Profile) {
     let Ok(p) = profile.cast::<ICoreWebView2Profile4>() else {
         return;

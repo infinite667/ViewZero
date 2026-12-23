@@ -588,6 +588,10 @@ pub fn session() -> Vec<String> {
             .collect()
     })
 }
+#[cfg(windows)]
+pub fn forget_closed() {
+    STATE.with_borrow_mut(|b| b.closed.clear());
+}
 pub fn shutdown() {
     STATE.with_borrow_mut(|b| b.tabs.clear());
 }

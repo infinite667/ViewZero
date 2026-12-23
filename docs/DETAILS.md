@@ -52,6 +52,12 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - EasyList and EasyPrivacy are compiled into the Windows browser. With updates enabled, normal windows check on web engine startup and hourly for a missing or four-day-old cache. Updates use HTTPS with no cookies, no redirects, bounded sizes and timeouts. An unsuccessful validation keeps the previous filters. Private windows read the local lists without checking for updates. The design runs no background service.
 - Cosmetic filtering applies a bounded set of matching CSS selectors after DOM load. Downloaded scriptlets are never executed. Ads served by the same site as the content and dynamic page changes may still appear. This browser does not reproduce all Brave Shields features. Use a maintained production browser for sensitive activity until this prototype has had further testing and review.
 
+## Clear browsing data
+
+- Open it from History, from Privacy, or with Ctrl+Shift+Delete. Choose a time and what to delete. The data is deleted from the PC, not only from the list. Bookmarks and downloaded files stay.
+- "Delete data on exit" is off until you tick something and press "Save". It runs when the last normal window closes. If ViewZero or Windows stops before that, the next start does it.
+- Browsing history includes the tabs that would open again.
+
 ## Extensions
 
 - Extensions are for Windows only. They come from the Chrome Web Store, and the store's own "Add to Chrome" button is not used.

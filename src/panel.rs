@@ -15,6 +15,8 @@ pub enum Page {
     // The question about a torrent.
     Torrent,
     Extensions,
+    // What to delete, now or on exit.
+    ClearData,
     // The question before an extension is added.
     NewExtension,
     Shield,
@@ -85,7 +87,12 @@ enum Click {
     Visit(String),
     Delete(i64),
     Clear(&'static str),
-    ClearWeb,
+    ClearOpen,
+    ClearTab(bool),
+    ClearRange(usize),
+    ClearTick(u8),
+    ClearStart,
+    ClearSave,
     Pause(String),
     Transfer(usize, bool),
     Folder,
@@ -169,6 +176,7 @@ unsafe fn screen(at: POINT) -> RECT {
     info.rcWork
 }
 const MENU_HEIGHT: i32 = 653;
+const CLEAR_HEIGHT: i32 = 494;
 pub fn context(entries: Vec<site::Entry>, mut at: POINT) {
     unsafe {
         let tall: i32 = entries
@@ -204,6 +212,33 @@ pub fn refresh_extensions() {
     if UI.with_borrow(|s| s.page == Extensions) {
         refresh();
     }
+}
+fn clear_data() {
+    clear::prepare();
+    unsafe {
+        hide();
+        let (w, _) = dimensions();
+        let mut at = POINT {
+            x: px((w - 512) / 2),
+            y: px(BAR + 14),
+        };
+        ClientToScreen(hwnd(), &mut at);
+        // The whole menu stays on the screen, even below a small window.
+        let height = px(CLEAR_HEIGHT);
+        at.y = at.y.min(screen(at).bottom - height - 8).max(0);
+        show(ClearData, at, px(512), height, vec![]);
+    }
+}
+// Returns true when the menu is open and shows the result itself.
+pub fn refresh_clear() -> bool {
+    let open = UI.with_borrow(|s| s.page == ClearData && !s.win.is_null());
+    if open {
+        refresh();
+    } else if UI.with_borrow(|s| s.page == History) {
+        UI.with_borrow_mut(|s| s.items = items(History));
+        refresh();
+    }
+    open
 }
 pub fn ask_torrent() {
     unsafe {
@@ -332,7 +367,7 @@ pub fn tool(key: u32) {
         188 => open(Appearance),
         77 => open(Performance),
         80 => api::print(),
-        46 => api::clear_web(),
+        46 => clear_data(),
         68 => {
             if private() {
                 api::alert("Saved bookmarks are disabled in private windows.");
@@ -436,9 +471,22 @@ fn click(c: Click) {
             redraw();
             open(page);
         }
-        Click::ClearWeb => {
+        Click::ClearOpen => clear_data(),
+        Click::ClearTab(exit) => {
+            clear::tab(exit);
+            UI.with_borrow_mut(|s| s.hover = None);
+        }
+        Click::ClearRange(i) => clear::range(i),
+        Click::ClearTick(kind) => clear::tick(kind),
+        Click::ClearStart => clear::start(),
+        Click::ClearSave => {
+            clear::save();
             hide();
-            api::clear_web();
+            site::tell(if clear::saved() == 0 {
+                "ViewZero keeps your data on exit"
+            } else {
+                "ViewZero deletes your choices on exit"
+            });
         }
         Click::Pause(host) => {
             hide();
@@ -565,7 +613,8 @@ fn ext_page(id: &str, page: fn(&extension::Extension) -> Option<String>, large: 
 }
 unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
-        WM_ACTIVATE if w & 65535 == 0 => {
+        WM_ACTIVATE if w & 65535 == 0
+            && !(cfg!(debug_assertions) && std::env::var_os("VZ_KEEP_OPEN").is_some()) => {
             PostMessageW(win, WM_CLOSE, 0, 0);
         }
         WM_DESTROY => {
@@ -750,6 +799,7 @@ impl Panel {
             Menu => d.menu(),
             Context => d.context(),
             Torrent => d.torrent(),
+            ClearData => d.clear_data(),
             Extensions => d.extensions(),
             NewExtension => d.new_extension(),
             Shield => d.shield(),
@@ -906,6 +956,97 @@ impl Draw<'_> {
         if !list.is_empty() {
             self.line(0xe895, "Look for updates", "", Click::ExtUpdate);
         }
+    }
+    unsafe fn clear_data(&mut self) {
+        use clear::Step;
+        let m = clear::menu();
+        let (x, w) = (20, 512 - 40);
+        for (i, name) in ["Delete browsing data", "Delete data on exit"].into_iter().enumerate() {
+            let (exit, half) = (i == 1, 256);
+            let r = rect(i as i32 * half, 0, half, 48);
+            let hot = self.hit(r, Click::ClearTab(exit));
+            let on = m.exit == exit;
+            let color = if on || hot { WHITE } else { MUTED };
+            text(self.dc, r, name, 15, 600, color, true);
+            let line = rect(i as i32 * half + 12, 46, half - 24, if on { 3 } else { 1 });
+            self.g.panel(line, 1, if on { accent() } else { 0x393444 });
+        }
+        let mut y = 64;
+        if m.exit {
+            let words = "Delete these every time you close ViewZero:";
+            text(self.dc, rect(x + 2, y, w, 32), words, 14, 500, WHITE, false);
+        } else {
+            for (i, (name, _)) in clear::RANGES.iter().enumerate() {
+                let r = rect(x + i as i32 * 95, y, 90, 32);
+                self.button(r, name, Click::ClearRange(i), m.range == i);
+            }
+        }
+        y += 44;
+        let rows: Vec<_> =
+            clear::KINDS.iter().enumerate().filter(|(_, k)| !m.exit || !k.2.is_empty()).collect();
+        self.g.panel(rect(x, y, w, 12 + rows.len() as i32 * 48), 12, CARD);
+        y += 6;
+        let ticks = if m.exit { m.later } else { m.now };
+        for (i, &(kind, name, _)) in rows {
+            let on = ticks & kind != 0;
+            let hot = self.hit(rect(x + 5, y, w - 10, 47), Click::ClearTick(kind));
+            if hot {
+                self.g.panel(rect(x + 5, y, w - 10, 47), 9, 0x2a2438);
+            }
+            let tick = rect(x + 17, y + 14, 19, 19);
+            self.g.panel(tick, 5, if on { tone() } else { 0x6d6879 });
+            if on {
+                self.g.glyph(tick, 0xe73e, 12, WHITE);
+            } else {
+                self.g.panel(rect(x + 19, y + 16, 15, 15), 4, CARD);
+            }
+            text(self.dc, rect(x + 50, y + 3, w - 64, 24), name, 14, 550, WHITE, false);
+            let about = match (m.exit, kind) {
+                (true, 1) => "Also the tabs that would open again",
+                (true, 4) => "Pages load a little slower the next time",
+                (true, 8) => "The list only. The files themselves stay",
+                _ => m.about.get(i).map_or("", |s| s.as_str()),
+            };
+            text(self.dc, rect(x + 50, y + 24, w - 64, 19), about, 12, 400, MUTED, false);
+            y += 48;
+        }
+        y += 14;
+        let notes = match (m.exit, m.step) {
+            (true, _) if private() => ["Private windows always delete everything.", ""],
+            (true, _) => [
+                "This happens when the last ViewZero window closes.",
+                "Permissions and Shields changes are always forgotten on exit.",
+            ],
+            (_, Step::Working) => ["Deleting…", ""],
+            (_, Step::Finished) => ["Deleted from this PC.", ""],
+            (_, Step::Failed) => ["Not everything could be deleted. Please try again.", ""],
+            _ => [
+                "Deletes from this PC. Bookmarks and downloaded files stay.",
+                "ViewZero never saves passwords or form entries.",
+            ],
+        };
+        for (i, note) in notes.iter().enumerate() {
+            let r = rect(x + 2, y + i as i32 * 21, w, 21);
+            let done = !m.exit && m.step == Step::Finished;
+            text(self.dc, r, note, 13, 400, if done { accent() } else { MUTED }, false);
+        }
+        let y = CLEAR_HEIGHT - 52;
+        let done = !m.exit && m.step == Step::Finished;
+        let first = if done { "Done" } else { "Cancel" };
+        self.button(rect(x + w - 246, y, 96, 36), first, Click::Hide, done);
+        let (label, click, ready) = if m.exit {
+            ("Save", Click::ClearSave, !private() && m.later != clear::saved())
+        } else {
+            ("Delete data", Click::ClearStart, m.now != 0 && !done && m.step != Step::Working)
+        };
+        let r = rect(x + w - 140, y, 140, 36);
+        if ready {
+            self.button(r, label, click, true);
+        } else {
+            self.g.panel(r, 9, 0x2a2733);
+            text(self.dc, r, label, 14, 600, 0x7d778b, true);
+        }
+        self.y = CLEAR_HEIGHT - 40;
     }
     unsafe fn new_extension(&mut self) {
         let Some(e) = extension::asked() else { return };
@@ -1492,9 +1633,9 @@ impl Draw<'_> {
                 );
                 self.option(
                     "Clear browsing data",
-                    "Clear site data, cache and history in the active profile.",
-                    "Clear data",
-                    Click::ClearWeb,
+                    "Choose what to delete now, or every time you close ViewZero.",
+                    "Choose",
+                    Click::ClearOpen,
                     false,
                 );
                 self.caption("Privacy defaults");
@@ -1676,10 +1817,12 @@ impl Draw<'_> {
             return;
         }
         let query = self.s.filter.to_lowercase();
-        self.g.panel(rect(x, self.y, w - 127, 35), 9, CARD);
+        let history = self.s.page == History;
+        let wide = if history { 172 } else { 115 };
+        self.g.panel(rect(x, self.y, w - wide - 12, 35), 9, CARD);
         text(
             self.dc,
-            rect(x + 14, self.y, w - 156, 35),
+            rect(x + 14, self.y, w - wide - 41, 35),
             if query.is_empty() {
                 "Type to filter this list…"
             } else {
@@ -1691,9 +1834,9 @@ impl Draw<'_> {
             false,
         );
         self.button(
-            rect(x + w - 115, self.y, 115, 35),
-            "Clear list",
-            Click::Clear(kind),
+            rect(x + w - wide, self.y, wide, 35),
+            if history { "Clear browsing data" } else { "Clear list" },
+            if history { Click::ClearOpen } else { Click::Clear(kind) },
             false,
         );
         self.y += 47;

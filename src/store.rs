@@ -231,6 +231,31 @@ pub fn forget(kind: &str, value: &str) {
 pub fn remove(id: i64) {
     query(&format!("DELETE FROM library WHERE id={id}"));
 }
+pub fn set(name: &str, on: bool) {
+    query(&format!(
+        "INSERT OR REPLACE INTO preferences VALUES({},{})",
+        quote(name),
+        on as i32
+    ));
+}
+pub fn since(kind: &str, from: u64) -> Vec<String> {
+    if private() {
+        return vec![];
+    }
+    let kind = quote(kind);
+    query(&format!(
+        "SELECT value FROM library WHERE kind={kind} AND added>={from} ORDER BY id DESC"
+    ))
+    .into_iter()
+    .map(|r| r[0].clone())
+    .collect()
+}
+pub fn clear_since(kind: &str, from: u64) {
+    query(&format!(
+        "DELETE FROM library WHERE kind={} AND added>={from}; PRAGMA wal_checkpoint(TRUNCATE);",
+        quote(kind)
+    ));
+}
 pub fn clear(kind: &str) {
     query(&format!(
         "DELETE FROM library WHERE kind={}; PRAGMA wal_checkpoint(TRUNCATE);",
@@ -249,6 +274,20 @@ mod tests {
         let row = &rows("bookmarks")[0];
         assert_eq!(row[2].len(), 16, "{row:?}");
         bookmark("https://dates.example/");
+    }
+    #[test]
+    fn clears_by_time() {
+        for (url, age) in [("https://old.example/", 7200), ("https://new.example/", 60)] {
+            query(&format!(
+                "INSERT INTO library(kind,value,added) VALUES('visits','{url}',strftime('%s','now')-{age})"
+            ));
+        }
+        let hour = std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() - 3600;
+        assert_eq!(since("visits", hour), ["https://new.example/"]);
+        clear_since("visits", hour);
+        assert_eq!(since("visits", 0), ["https://old.example/"]);
+        clear_since("visits", 0);
+        assert!(since("visits", 0).is_empty());
     }
     #[test]
     fn private_windows_inherit_settings() {
@@ -303,9 +342,6 @@ pub fn set_theme(i: usize) {
         "INSERT OR REPLACE INTO preferences VALUES('palette',{})",
         i.min(11)
     ));
-}
-pub fn set_restore_off() {
-    query("INSERT OR REPLACE INTO preferences VALUES('restore',0)");
 }
 pub fn save_session(urls: Vec<String>) {
     if private() || !pref("restore") {

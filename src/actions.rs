@@ -58,44 +58,6 @@ pub fn print() {
         alert("Open a web page before printing.")
     }
 }
-pub fn clear_web() {
-    let Some(p) = page() else {
-        alert("Open a web page first to access the active WebView2 profile.");
-        return;
-    };
-    if !ask("Clear cookies, site storage, cache, history, download records and saved tabs for this profile? This turns off tab restore and signs you out of sites in this profile."){return}
-    unsafe {
-        let result = (|| -> WinResult<()> {
-            let profile = p
-                .cast::<ICoreWebView2_13>()?
-                .Profile()?
-                .cast::<ICoreWebView2Profile2>()?;
-            let mask = COREWEBVIEW2_BROWSING_DATA_KINDS(
-                COREWEBVIEW2_BROWSING_DATA_KINDS_ALL_SITE.0
-                    | COREWEBVIEW2_BROWSING_DATA_KINDS_BROWSING_HISTORY.0
-                    | COREWEBVIEW2_BROWSING_DATA_KINDS_DISK_CACHE.0
-                    | COREWEBVIEW2_BROWSING_DATA_KINDS_DOWNLOAD_HISTORY.0,
-            );
-            profile.ClearBrowsingData(
-                mask,
-                &ClearBrowsingDataCompletedHandler::create(Box::new(|result| {
-                    if result.is_ok() {
-                        store::clear("history");
-                        store::clear("downloads");
-                        store::clear("finished");
-                        store::clear("session");
-                        store::set_restore_off();
-                    }
-                    PostMessageW(hwnd(), WM_APP + 3, if result.is_ok() { 1 } else { 0 }, 0);
-                    Ok(())
-                })),
-            )
-        })();
-        if result.is_err() {
-            alert("Could not start clearing this profile.")
-        }
-    }
-}
 // Screenshots go to Pictures\ViewZero and recordings to Videos\ViewZero. Windows reports where
 // this person keeps those folders, so a moved or synced folder works too.
 pub fn media_file(video: bool) -> Option<std::path::PathBuf> {

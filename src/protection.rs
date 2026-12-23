@@ -6,6 +6,9 @@ use std::{
     time::Instant,
 };
 thread_local! {static EXEMPT:RefCell<HashSet<String>>=RefCell::default();}
+pub fn forget() {
+    EXEMPT.take();
+}
 pub const LATER_TIMER: usize = 11;
 struct Later {
     due: Instant,

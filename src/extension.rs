@@ -29,6 +29,8 @@ enum Job {
     Add(Extension),
     Enable(String, bool),
     Remove(String),
+    // Browsing data, from a moment on.
+    Clear(COREWEBVIEW2_BROWSING_DATA_KINDS, u64),
 }
 thread_local! {
     static LIST: RefCell<Option<Vec<Extension>>> = const { RefCell::new(None) };
@@ -460,6 +462,18 @@ pub fn toggle(id: &str) {
     LIST.take();
     queue(Job::Enable(id.into(), !store::pref(&format!("off:{id}"))));
 }
+pub fn clear(kinds: COREWEBVIEW2_BROWSING_DATA_KINDS, from: u64) {
+    queue(Job::Clear(kinds, from));
+}
+pub fn failed() {
+    let jobs = JOBS.take();
+    if jobs.iter().any(|j| matches!(j, Job::Clear(..))) {
+        clear::finished(false);
+    }
+    if !jobs.is_empty() {
+        done("The web engine did not start.");
+    }
+}
 pub fn remove(id: &str) {
     queue(Job::Remove(id.into()));
 }
@@ -477,8 +491,12 @@ pub unsafe fn work() {
     let page = actions::page().or_else(|| HELPER.with_borrow(|h| h.as_ref()?.CoreWebView2().ok()));
     if let Some(page) = page {
         for job in JOBS.take() {
+            let clearing = matches!(job, Job::Clear(..));
             if run(&page, job).is_err() {
                 done("The web engine refused this.");
+                if clearing {
+                    clear::finished(false);
+                }
             }
         }
         return;
@@ -490,23 +508,28 @@ pub unsafe fn work() {
     };
     let made = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(|_, c| {
         if c.is_none() {
-            JOBS.take();
-            done("The web engine did not start.");
+            failed();
+            return Ok(());
         }
         HELPER.set(c);
         work();
         Ok(())
     }));
-    let _ = env.CreateCoreWebView2Controller(Window(hwnd()), &made);
+    if env.CreateCoreWebView2Controller(Window(hwnd()), &made).is_err() {
+        failed();
+    }
 }
-fn done(note: &str) {
-    NOTE.set(note.into());
-    LIST.take();
+fn close_helper() {
     if let Some(c) = HELPER.take() {
         unsafe {
             let _ = c.Close();
         }
     }
+}
+fn done(note: &str) {
+    NOTE.set(note.into());
+    LIST.take();
+    close_helper();
     panel::refresh_extensions();
     redraw();
 }
@@ -527,6 +550,17 @@ unsafe fn run(page: &ICoreWebView2, job: Job) -> WinResult<()> {
                     Ok(())
                 })),
             );
+        }
+        Job::Clear(kinds, from) => {
+            let end = ClearBrowsingDataCompletedHandler::create(Box::new(|result| {
+                close_helper();
+                clear::finished(result.is_ok());
+                Ok(())
+            }));
+            if from == 0 {
+                return profile.ClearBrowsingData(kinds, &end);
+            }
+            return profile.ClearBrowsingDataInTimeRange(kinds, from as f64, f64::MAX, &end);
         }
         Job::Enable(ref id, _) | Job::Remove(ref id) => (id.clone(), job),
     };

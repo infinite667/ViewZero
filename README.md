@@ -70,6 +70,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Tab Protection | Stops a page from turning your tab into an ad |
 | HTTPS First | Tries the secure address first and warns when a site has none |
 | Site Permissions | Asks before a site uses your camera or microphone |
+| Clear browsing data | Deletes history, cookies, cache and more by time, or on every exit |
 | Extensions | Adds Chrome extensions from the Chrome Web Store |
 | Torrents | Asks what to do with a magnet link, and can download it |
 | Private Windows | Keep no history |
@@ -94,6 +95,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Page recording | ✓ | Without sound | macOS 15 or newer |
 | Full EasyList and EasyPrivacy | ✓ | | |
 | Downloads | ✓ | | |
+| Delete data by time or on exit | ✓ | | |
 | Extensions | ✓ | | |
 | Torrents | ✓ | | |
 | Updates inside the browser | ✓ | | |

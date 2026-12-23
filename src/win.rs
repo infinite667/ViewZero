@@ -52,6 +52,8 @@ fn post(e: Event) {
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "clear.rs"]
+mod clear;
 #[path = "extension.rs"]
 mod extension;
 #[path = "lists.rs"]
@@ -372,7 +374,11 @@ fn complete(env: Option<ICoreWebView2Environment>) {
             failed(id);
         }
     }
-    unsafe { extension::work() };
+    if env.is_some() {
+        unsafe { extension::work() };
+    } else {
+        extension::failed();
+    }
 }
 pub fn restore() -> Vec<String> {
     store::session()
@@ -403,6 +409,7 @@ fn warm() {
     if ENV.with_borrow(|e| e.is_some()) || STARTING.replace(true) {
         return;
     }
+    clear::used();
     lists::start(false);
     let Some(dir) = std::env::var_os("LOCALAPPDATA") else {
         complete(None);
@@ -856,7 +863,6 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         }
         m if m == WM_APP + 2 => actions::process(),
         m if m == WM_APP + 3 => match wp {
-            1 => actions::alert("Browsing data cleared."),
             2 => site::tell("Screenshot saved in Pictures\\ViewZero"),
             _ => actions::alert("The operation could not be completed."),
         },
@@ -912,12 +918,32 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             redraw();
         }
         WM_CLOSE => {
+            if clear::leaving() {
+                return 0;
+            }
             if !actions::busy() || actions::ask("A download is active. Close the window anyway?") {
                 record::finish_now();
                 store::save_session(session());
+                let wait = clear::leave();
                 shutdown();
-                DestroyWindow(win);
+                if wait {
+                    // Pages end first, so that they cannot store anything again.
+                    ShowWindow(win, SW_HIDE);
+                    extension::close();
+                    SCREEN.with_borrow_mut(|s| s.controller = None);
+                    SetTimer(win, clear::LATE, 10000, None);
+                    clear::leave_engine();
+                } else {
+                    DestroyWindow(win);
+                }
             }
+        }
+        clear::DONE => {
+            DestroyWindow(win);
+        }
+        // The next start tries again.
+        WM_TIMER if wp == clear::LATE => {
+            DestroyWindow(win);
         }
         WM_DESTROY => PostQuitMessage(0),
         _ => return DefWindowProcW(win, msg, wp, lp),
@@ -1023,6 +1049,7 @@ pub fn run() {
             SetTimer(win, 3, 900000, None);
         }
         SetTimer(win, 2, 5000, None);
+        clear::begin();
         dispatch(Event::Start);
         ShowWindow(win, SW_SHOW);
         if SCREEN.with_borrow(|s| s.home) {
