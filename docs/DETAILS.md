@@ -88,6 +88,11 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - Drag a tab to move it, or onto a group to add it. Right-click it to pin, mute, duplicate or group it. A click on the name of a group folds it, and a right-click changes its name and colour.
 - Groups and pinned tabs come back with "Restore tabs".
 
+## Developer tools
+
+- F12, "Inspect" and "Open console" open them at the right side of the page. Each tab has its own. Drag the edge to change the width. The two buttons above them open a window of their own or close them.
+- The tools are Microsoft's, from WebView2, which only offers them as a separate window. ViewZero attaches that window to its own. Turn this off in Appearance with "Developer tools at the side".
+
 ## Site menu
 
 - It shows how the page is encrypted, its certificate, its cookies and stored data, and 16 permissions that you can allow or block for the site.

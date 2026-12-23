@@ -676,6 +676,11 @@ pub fn tool(key: u32) {
             });
         }
         122 => site::toggle_full(),
+        123 => dock::toggle(),
+        dock::LOOSE => dock::loose(),
+        dock::SHUT => {
+            dock::shut();
+        }
         16 => site::default_apps(),
         17 => site::accept_http(),
         18 => site::leave_error(),
@@ -2225,6 +2230,11 @@ impl Draw<'_> {
                     "wallpaper",
                     "Mountain wallpaper",
                     "Turn off for a solid dark background.",
+                );
+                self.toggle(
+                    "tools_side",
+                    "Developer tools at the side",
+                    "Off opens them in a window of their own.",
                 );
                 self.toggle(
                     "clock",

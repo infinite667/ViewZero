@@ -44,6 +44,8 @@ const SECOND: i64 = 10_000_000;
 pub const DONE: u32 = WM_APP + 10;
 // Where the page begins inside the window. It is zero in full screen.
 pub static PAGE_TOP: AtomicI32 = AtomicI32::new(0);
+// What the developer tools take from the right side.
+pub static PAGE_SIDE: AtomicI32 = AtomicI32::new(0);
 
 struct Job {
     stop: Arc<AtomicBool>,
@@ -160,7 +162,7 @@ unsafe fn page_area(win: HWND) -> Option<Area> {
     Some(Area {
         left: x.max(0) + edge,
         top: (y + top).max(0),
-        right: x + client.right - edge,
+        right: x + client.right - edge - PAGE_SIDE.load(Relaxed),
         bottom: y + client.bottom - edge,
     })
 }

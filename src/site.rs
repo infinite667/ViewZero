@@ -745,6 +745,7 @@ pub fn close_menu(command: Option<i32>) {
     unsafe {
         if let Some(id) = command {
             CHOSEN.set(Some(Instant::now()));
+            dock::expect();
             let _ = m.args.SetSelectedCommandId(id);
         }
         let _ = m.deferral.Complete();
@@ -766,6 +767,7 @@ pub fn console() {
         if GetForegroundWindow() != hwnd() {
             return;
         }
+        dock::expect();
         let _ = c.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         let keys = [VK_CONTROL, VK_SHIFT, 0x4a];
         let press = |key: u16, up: bool| INPUT {

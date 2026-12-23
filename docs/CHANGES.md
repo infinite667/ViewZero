@@ -9,6 +9,7 @@ ViewZero shows this list after an update. Put the newest version first. Write ev
 - Tab groups: Put tabs in named, coloured groups that fold. You can also drag, pin and mute tabs, and see the icon of each site.
 - Site menu: Press the left end of the address to see the connection, cookies, certificate and permissions of a site.
 - Extension updates: ViewZero looks for new versions at each start and shows a dot on the Extensions button. It asks before it installs one.
+- Developer tools: Inspect, the console and F12 open beside the page. Drag the edge to resize them.
 - Shields menu: It is smaller now and scrolls.
 - Small windows: Menus no longer reach past the window. They scroll instead.
 

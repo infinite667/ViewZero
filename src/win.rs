@@ -474,6 +474,8 @@ fn warm() {
 
 #[path = "strip.rs"]
 mod strip;
+#[path = "dock.rs"]
+mod dock;
 #[path = "darkus.rs"]
 mod darkus;
 use darkus::*;
@@ -549,10 +551,11 @@ fn bounds(c: &ICoreWebView2Controller) {
             if site::full() { 0 } else { px(BAR) },
             std::sync::atomic::Ordering::Relaxed,
         );
+        record::PAGE_SIDE.store(px(dock::width()), std::sync::atomic::Ordering::Relaxed);
         let _ = c.SetBounds(Bounds {
             left: 0,
             top: if site::full() { 0 } else { px(BAR) },
-            right: r.right,
+            right: r.right - px(dock::width()),
             bottom: r.bottom.max(px(BAR)),
         });
     }
@@ -598,6 +601,7 @@ fn layout() {
     if let Some(c) = c {
         bounds(&c);
     }
+    dock::place();
     redraw();
 }
 fn redraw() {
@@ -624,7 +628,9 @@ pub fn render(b: &Browser, update: bool) {
             s.wallpaper = None;
         }
     });
-    login::closed(&b.tabs.iter().map(|t| t.generation).collect::<Vec<_>>());
+    let open: Vec<_> = b.tabs.iter().map(|t| t.generation).collect();
+    login::closed(&open);
+    dock::tabs(&open, t.generation);
     if update {
         panel::passwords::page_changed();
         suggest::hide();
@@ -686,7 +692,12 @@ fn shortcut(key: u32) -> Option<Command> {
                 69 if shift => Some(Utility(69)),
                 46 if shift => Some(Utility(46)),
                 66 if shift => Some(Utility(66)),
-                74 if shift => None,
+                // The engine opens these itself.
+                67 | 74 if shift => {
+                    dock::expect();
+                    None
+                }
+                73 if shift => Some(Utility(123)),
                 85 => Some(Utility(site::VIEW_SOURCE)),
                 68 | 72 | 74 | 80 | 187 | 189 | 48 | 188 => Some(Utility(key)),
                 78 => Some(WindowMode(shift)),
@@ -706,8 +717,8 @@ fn shortcut(key: u32) -> Option<Command> {
                 _ => None,
             };
         }
-        if key == 122 {
-            Some(Utility(122))
+        if key == 122 || key == 123 {
+            Some(Utility(key))
         } else {
             (key == 116).then_some(Reload)
         }
@@ -853,6 +864,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             if let Some(c) = SCREEN.with_borrow(|s| s.controller.clone()) {
                 let _ = c.NotifyParentWindowPositionChanged();
             }
+            dock::place();
         }
         WM_ERASEBKGND => return 1,
         WM_CTLCOLOREDIT => {
@@ -952,6 +964,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             }
         }
         WM_CAPTURECHANGED if lp as HWND != win => {
+            dock::release();
             strip::release();
         }
         WM_MOUSEWHEEL => {
@@ -964,7 +977,8 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         WM_LBUTTONDOWN | WM_RBUTTONUP => {
             let mut at = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
             let action = SCREEN.with_borrow(|s| s.hit(at.x, at.y).map(|i| s.hits[i].1));
-            if msg == WM_LBUTTONDOWN {
+            if msg == WM_LBUTTONDOWN && dock::press(at.x, at.y) {
+            } else if msg == WM_LBUTTONDOWN {
                 strip::press(at.x, action);
             } else {
                 ClientToScreen(win, &mut at);
@@ -974,10 +988,10 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP => {
             let x = lp as i16 as i32;
             let y = (lp >> 16) as i16 as i32;
-            if msg == WM_MOUSEMOVE && strip::moved(x) {
+            if msg == WM_MOUSEMOVE && (dock::moved(x) || strip::moved(x)) {
                 return 0;
             }
-            if msg == WM_LBUTTONUP && strip::release() {
+            if msg == WM_LBUTTONUP && (dock::release() || strip::release()) {
                 return 0;
             }
             let (idx, action) = SCREEN.with_borrow(|s| {
@@ -1001,6 +1015,8 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 }
                 if idx.is_some() {
                     SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                } else if dock::on_edge(x, y) {
+                    SetCursor(LoadCursorW(null_mut(), IDC_SIZEWE));
                 }
             } else if msg == WM_MBUTTONUP {
                 if let Some(Action::Run(Select(i) | CloseAt(i)) | Action::Sound(i)) = action {

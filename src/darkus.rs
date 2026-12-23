@@ -622,6 +622,7 @@ impl Screen {
         if update::waiting().is_some() {
             g.panel(rect(w - 16, 49, 8, 8), 4, accent());
         }
+        self.tools(&g, dc, w, h);
         if self.home {
             let mid = w / 2;
             let y = center(h);
@@ -834,7 +835,7 @@ pub unsafe fn paint() {
     let dc = BeginPaint(hwnd(), &mut ps);
     let (w, h) = dimensions();
     let height = if SCREEN.with_borrow(|s| s.controller.is_some() && s.err.is_none()) {
-        BAR
+        BAR + if dock::width() > 0 { dock::HEAD } else { 0 }
     } else {
         h
     };
@@ -847,6 +848,11 @@ pub unsafe fn paint() {
         SelectObject(mem, prev);
         DeleteObject(bitmap);
         DeleteDC(mem);
+        // Behind the developer tools, down to the bottom.
+        let side = dock::width();
+        if side > 0 && height < h {
+            Canvas::new(dc).panel(rect(w - side, height, side, h - height), 0, PANEL);
+        }
     }
     EndPaint(hwnd(), &ps);
 }

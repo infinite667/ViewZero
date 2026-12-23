@@ -136,6 +136,7 @@ pub fn pref(name: &str) -> bool {
                 | "updates"
                 | "app_updates"
                 | "ext_updates"
+                | "tools_side"
                 | "cosmetic"
                 | "sleep"
                 | "history"
