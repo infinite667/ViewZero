@@ -40,6 +40,7 @@ pub struct Shield {
     pub loading: Cell<bool>,
     pub details: RefCell<BTreeMap<(String, &'static str), u32>>,
     pub cosmetic: Cell<usize>,
+    no_images: Cell<bool>,
     // Class names, IDs and hiding rules this page has been through already.
     seen: RefCell<HashSet<String>>,
     navigation: Cell<u64>,
@@ -184,6 +185,10 @@ impl Shield {
                         a.SetCancel(true)?;
                         return Ok(());
                     }
+                    let settings = web.Settings()?;
+                    settings.SetIsScriptEnabled(!permit::blocked(&url, "javascript"))?;
+                    state.no_images.set(permit::blocked(&url, "images"));
+                    web.cast::<ICoreWebView2_8>()?.SetIsMuted(permit::blocked(&url, "sound"))?;
                     *state.host.borrow_mut() = hostname(&url);
                     *state.origin.borrow_mut() = url;
                     state.navigation.set(state.navigation.get().wrapping_add(1));
@@ -229,6 +234,12 @@ impl Shield {
         w.add_WebResourceRequested(
             &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
                 let Some(a) = args else { return Ok(()) };
+                let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
+                a.ResourceContext(&mut context)?;
+                if state.no_images.get() && context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE {
+                    let none = env.CreateWebResourceResponse(None, 204, windows::core::w!("Images are off"), windows::core::w!("Cache-Control: no-store"))?;
+                    return a.SetResponse(&none);
+                }
                 if !state.enabled() {
                     return Ok(());
                 }
@@ -236,8 +247,6 @@ impl Shield {
                 let mut uri = PWSTR::null();
                 req.Uri(&mut uri)?;
                 let uri = take_pwstr(uri);
-                let mut context = COREWEBVIEW2_WEB_RESOURCE_CONTEXT::default();
-                a.ResourceContext(&mut context)?;
                 if context == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
                     && hostname(&uri) == *state.host.borrow()
                 {

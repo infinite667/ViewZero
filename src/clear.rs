@@ -152,7 +152,7 @@ fn describe() {
         "Signs you out of most sites".into(),
         cache,
         downloads,
-        "Permissions and Shields changes in this window".into(),
+        "Permissions for each site and Shields changes".into(),
     ];
     MENU.with_borrow_mut(|m| m.about = about);
 }

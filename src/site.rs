@@ -2,7 +2,7 @@
 // upgrades to HTTPS. Handlers only queue work. Dialogs open from the message loop.
 use super::*;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     rc::Rc,
     time::Instant,
 };
@@ -33,7 +33,6 @@ struct Prompt {
 thread_local! {
     static POPUPS: RefCell<Vec<(u64, Popup)>> = const { RefCell::new(vec![]) };
     static PROMPTS: RefCell<Vec<Prompt>> = const { RefCell::new(vec![]) };
-    static ANSWERS: RefCell<HashMap<(String, i32), bool>> = RefCell::default();
     static UPGRADES: RefCell<Vec<(ICoreWebView2, String)>> = const { RefCell::new(vec![]) };
     static ALLOW_HTTP: RefCell<HashSet<String>> = RefCell::default();
     static MIGRATED: Cell<bool> = const { Cell::new(false) };
@@ -69,31 +68,22 @@ pub fn attach(id: u64, view: Option<&View>) {
         unsafe { p.finish(view.map(|v| &v.web)) }
     }
 }
-fn ask_kind(kind: COREWEBVIEW2_PERMISSION_KIND) -> Option<&'static str> {
-    Some(match kind {
-        COREWEBVIEW2_PERMISSION_KIND_CAMERA => "use your camera",
-        COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => "use your microphone",
-        COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => "know your location",
-        COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => "read your clipboard",
-        _ => return None,
-    })
-}
 use crate::rules::origin;
 pub unsafe fn prompts() {
     for p in PROMPTS.take() {
-        let key = (p.origin.clone(), p.kind);
-        let known = ANSWERS.with_borrow(|a| a.get(&key).copied());
-        let allow = known.unwrap_or_else(|| {
+        let kind = COREWEBVIEW2_PERMISSION_KIND(p.kind);
+        // An earlier question in this list may have settled it.
+        let allow = permit::answer(&p.origin, kind).unwrap_or_else(|| {
             // A page in the background never gets to raise a dialog.
             if actions::page().as_ref() != Some(&p.web) {
                 return false;
             }
-            let what = ask_kind(COREWEBVIEW2_PERMISSION_KIND(p.kind)).unwrap_or_default();
+            let Some((key, what)) = permit::question(kind) else { return false };
             let yes = actions::ask(&format!(
-                "Allow {} to {what}?\n\nViewZero remembers your answer until this window closes.",
+                "Allow {} to {what}?\n\nViewZero remembers your answer. You can change it with the button at the left of the address.",
                 p.origin
             ));
-            ANSWERS.with_borrow_mut(|a| a.insert(key, yes));
+            permit::choose(&p.origin, key, if yes { permit::Choice::Allow } else { permit::Choice::Block });
             yes
         });
         let _ = p.args.SetState(if allow {
@@ -105,8 +95,10 @@ pub unsafe fn prompts() {
     }
 }
 // Earlier versions stored a permanent "deny" in the profile, which would hide the question.
-// Forgets what the person allowed for sites in this window.
+// Forgets what the person chose for every site.
 pub fn forget() {
+    store::reset_site(None);
+    crate::browser::sound();
     ALLOW_HTTP.take();
     MIGRATED.set(false);
     let profile = actions::page()
@@ -407,7 +399,13 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
                 torrent::offer(&url);
                 return a.SetHandled(true);
             }
-            if !user.as_bool() || !(allowed(&url) || blank(&url)) {
+            let choice = permit::site(&shield.address())
+                .map_or(permit::Choice::Default, |s| permit::choice(&s, "popups"));
+            let free = choice == permit::Choice::Allow;
+            if choice == permit::Choice::Block
+                || !(user.as_bool() || free)
+                || !(allowed(&url) || blank(&url))
+            {
                 return a.SetHandled(true);
             }
             let url = if url.is_empty() {
@@ -418,7 +416,7 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
             // "Open link in new tab" from the menu is a clear wish, so no rule applies to it.
             let chosen = CHOSEN.take().is_some_and(|t| t.elapsed().as_secs() < 2);
             let from = shield.address();
-            if !chosen && shield.enabled() {
+            if !chosen && !free && shield.enabled() {
                 if lists::popup(&url, &from) {
                     shield.note(&url, "popup");
                     PostMessageW(hwnd(), BLOCKED, 0, 0);
@@ -502,7 +500,7 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
             a.Uri(&mut uri)?;
             let site = origin(&take_pwstr(uri));
             match site {
-                Some(origin) if ask_kind(kind).is_some() && store::pref("ask") => {
+                Some(origin) if permit::answer(&origin, kind).is_none() => {
                     let deferral = a.GetDeferral()?;
                     PROMPTS.with_borrow_mut(|q| {
                         q.push(Prompt {
@@ -515,6 +513,9 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
                     });
                     PostMessageW(hwnd(), PROMPT, 0, 0);
                     Ok(())
+                }
+                Some(origin) if permit::answer(&origin, kind) == Some(true) => {
+                    a.SetState(COREWEBVIEW2_PERMISSION_STATE_ALLOW)
                 }
                 _ => a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY),
             }
@@ -877,6 +878,5 @@ mod tests {
         );
         assert!(origin("http://example.com/").is_none());
         assert!(origin("http://localhost:3000/").is_some());
-        assert!(ask_kind(COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS).is_none());
     }
 }

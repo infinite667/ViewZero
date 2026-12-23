@@ -561,6 +561,13 @@ impl Screen {
             },
         );
         g.panel(rect(ax + 1, 46, aw - 2, 34), 10, ADDRESS);
+        // The site menu. Pages that never opened have none.
+        if !self.home && self.err.is_none() && allowed(&self.url) {
+            let r = rect(ax + 4, 48, if self.insecure { 91 } else { 29 }, 30);
+            if self.add(r, Run(Utility(panel::SITE))) {
+                g.panel(r, 8, 0x302541);
+            }
+        }
         if self.insecure {
             text(
                 dc,

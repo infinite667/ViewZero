@@ -572,6 +572,14 @@ pub fn dispatch(event: Event) {
         }
     });
 }
+#[cfg(windows)]
+pub fn sound() {
+    STATE.with(|s| {
+        if let Ok(b) = s.try_borrow() {
+            b.tabs.iter().filter_map(|t| t.view.as_ref()).for_each(View::sound);
+        }
+    });
+}
 pub fn command(cmd: Command) {
     dispatch(Event::Cmd(cmd));
 }

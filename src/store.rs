@@ -65,6 +65,7 @@ impl Db {
         db.run("PRAGMA busy_timeout=350; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS library (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, value TEXT NOT NULL, added INTEGER DEFAULT (strftime('%s','now')), UNIQUE(kind,value));
         CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);");
+        db.run("CREATE TABLE IF NOT EXISTS sites (site TEXT NOT NULL, kind TEXT NOT NULL, allow INTEGER NOT NULL, PRIMARY KEY(site,kind));");
         // Older versions did not keep these. They fail when they are there already.
         db.run("ALTER TABLE library ADD COLUMN title TEXT;");
         db.run("ALTER TABLE library ADD COLUMN visits INTEGER;");
@@ -146,6 +147,29 @@ pub fn pref(name: &str) -> bool {
         ),
         |r| r[0] == "1",
     )
+}
+pub fn permission(site: &str, kind: &str) -> Option<i32> {
+    let sql = format!("SELECT allow FROM sites WHERE site={} AND kind={}", quote(site), quote(kind));
+    query(&sql).first()?[0].parse().ok()
+}
+pub fn permit(site: &str, kind: &str, allow: Option<bool>) {
+    query(&match allow {
+        Some(a) => format!("INSERT OR REPLACE INTO sites VALUES({},{},{})", quote(site), quote(kind), a as i32),
+        None => format!("DELETE FROM sites WHERE site={} AND kind={}", quote(site), quote(kind)),
+    });
+}
+// Every site with a choice of its own, and how many it has.
+pub fn permitted() -> Vec<(String, usize)> {
+    query("SELECT site,COUNT(*) FROM sites GROUP BY site ORDER BY site")
+        .into_iter()
+        .map(|r| (r[0].clone(), r[1].parse().unwrap_or(0)))
+        .collect()
+}
+pub fn reset_site(site: Option<&str>) {
+    query(&match site {
+        Some(s) => format!("DELETE FROM sites WHERE site={}", quote(s)),
+        None => "DELETE FROM sites".into(),
+    });
 }
 pub fn number(name: &str) -> Option<i64> {
     let sql = format!("SELECT enabled FROM preferences WHERE name={}", quote(name));

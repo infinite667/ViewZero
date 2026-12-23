@@ -21,6 +21,9 @@ pub enum Page {
     NewExtension,
     // What changed since the last version.
     Notes,
+    // The menu at the left of the address, and everything about one site.
+    Site,
+    SiteSettings,
     Shield,
     Appearance,
     Performance,
@@ -108,6 +111,11 @@ enum Click {
     ExtRemove(String),
     ExtUpdate,
     News,
+    SiteTab(u8),
+    SiteOpen(Option<String>),
+    SiteSet(&'static str, permit::Choice),
+    SiteReset,
+    SiteDelete,
     ExtYes,
     TorrentHere,
     TorrentNo,
@@ -129,10 +137,13 @@ struct Panel {
     stamp: Option<Instant>,
     // The version that the notes start after.
     since: i64,
+    // The part of the site menu that shows.
+    tab: u8,
 }
 thread_local! {static UI:RefCell<Panel>=RefCell::default();}
 // The button on the page of the Chrome Web Store.
 pub const ADD: u32 = 200;
+pub const SITE: u32 = 201;
 fn current() -> HWND {
     UI.with_borrow(|s| s.win)
 }
@@ -217,10 +228,34 @@ pub fn ask_extension() {
 }
 pub fn refresh_extensions() {
     if UI.with_borrow(|s| s.page == Extensions) {
-        fit_extensions();
+        fit();
         refresh();
     }
 }
+pub fn refresh_site() {
+    if UI.with_borrow(|s| matches!(s.page, Site | SiteSettings)) {
+        refresh();
+    }
+}
+fn cookies(n: u32) -> String {
+    format!("{n} {}", if n == 1 { "cookie" } else { "cookies" })
+}
+fn blocked_rows() -> usize {
+    SCREEN.with_borrow(|s| s.shield.as_ref().map_or(0, |g| g.details.borrow().len()))
+}
+fn tall(p: Page, tab: u8) -> Option<i32> {
+    Some(match p {
+        Menu => MENU_HEIGHT + if update::waiting().is_some() { 44 } else { 0 },
+        Extensions => extensions_height(),
+        Shield => {
+            let (head, foot) = SHIELD;
+            head + blocked_rows().clamp(1, 6) as i32 * 31 + foot
+        }
+        Site => [205, 218, 196, 346][tab as usize % 4],
+        _ => return None,
+    })
+}
+const SHIELD: (i32, i32) = (206, 60);
 // The parts above and below the list, which stay in place, and the list itself.
 fn extensions_parts() -> (i32, i32, i32) {
     if private() {
@@ -236,9 +271,11 @@ fn extensions_height() -> i32 {
     let (head, list, foot) = extensions_parts();
     head + list.min(5 * 80) + foot
 }
-fn fit_extensions() {
+fn fit() {
     let (_, h) = dimensions();
-    let height = (h - BAR - 12).min(extensions_height());
+    let (page, tab) = UI.with_borrow(|s| (s.page, s.tab));
+    let Some(tall) = tall(page, tab) else { return };
+    let height = (h - BAR - 12).min(tall);
     unsafe {
         let mut r = RECT::default();
         GetClientRect(current(), &mut r);
@@ -302,14 +339,15 @@ pub fn open(p: Page) {
         hide();
         let (w, h) = dimensions();
         let (pw, mut ph) = match p {
-            Menu => (
-                322,
-                MENU_HEIGHT + if update::waiting().is_some() { 44 } else { 0 },
-            ),
-            Shield => (394, (h - BAR - 12).min(490)),
-            Extensions => (394, (h - BAR - 12).min(extensions_height())),
+            Menu => (322, 0),
+            Shield | Extensions => (394, 0),
+            Site => (330, 0),
             _ => (w - 24, h - BAR - 18),
         };
+        // These are as tall as what they show. In a small window they scroll.
+        if let Some(tall) = tall(p, 0) {
+            ph = tall.min(h - BAR - 12);
+        }
         let mut pos = POINT {
             x: px(w - pw - 10),
             y: px(BAR + 3),
@@ -319,12 +357,10 @@ pub fn open(p: Page) {
             pos.x = px(x + width - pw);
         } else if p == Extensions {
             pos.x = px((w - 140 - pw).max(8));
+        } else if p == Site {
+            pos.x = px(address_box(w).0);
         }
         ClientToScreen(hwnd(), &mut pos);
-        // The menu may reach past the window, but not past the screen.
-        if p == Menu {
-            ph = ph.min((screen(pos).bottom - pos.y) * 96 / SCALE.get() - 4);
-        }
         show(p, pos, px(pw), px(ph), vec![]);
     }
 }
@@ -456,6 +492,12 @@ pub fn tool(key: u32) {
         }
         83 => api::screenshot(),
         89 => open(Extensions),
+        SITE => {
+            if let Some(site) = permit::site(&api::address()) {
+                permit::open(Some(site));
+                open(Site);
+            }
+        }
         ADD => {
             if let Some(id) = extension::offered(&api::address()) {
                 extension::fetch(vec![id], false);
@@ -543,6 +585,40 @@ fn click(c: Click) {
                 InvalidateRect(EDIT.get(), null(), 1);
                 InvalidateRect(SEARCH.get(), null(), 1);
             }
+        }
+        Click::SiteTab(n) => {
+            UI.with_borrow_mut(|s| {
+                s.tab = n;
+                s.scroll = 0;
+                s.hover = None;
+            });
+            if n == 3 {
+                permit::read_certificate();
+            }
+        }
+        Click::SiteOpen(site) => {
+            permit::open(site);
+            open(SiteSettings);
+        }
+        Click::SiteSet(key, choice) => {
+            if let Some(site) = permit::current() {
+                permit::choose(&site, key, choice);
+            }
+        }
+        Click::SiteReset => {
+            store::reset_site(permit::current().as_deref());
+            crate::browser::sound();
+        }
+        Click::SiteDelete => {
+            let Some(site) = permit::current() else { return };
+            hide();
+            if api::ask(&format!(
+                "Delete the cookies and data of {}?\n\nThis signs you out of the site.",
+                permit::name(&site)
+            )) {
+                permit::delete();
+            }
+            open(SiteSettings);
         }
         Click::News => {
             notes(0);
@@ -682,7 +758,7 @@ fn click(c: Click) {
             reveal(&file);
         }
     }
-    refresh_extensions();
+    fit();
     refresh();
 }
 fn explorer(what: &str) {
@@ -778,6 +854,7 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
                 }
                 matches!(s.page, Downloads | Torrents | Shield | Performance | Protection)
             }) {
+                fit();
                 refresh();
             }
         }
@@ -915,6 +992,7 @@ impl Panel {
             Extensions => d.extensions(),
             NewExtension => d.new_extension(),
             Notes => d.notes(),
+            Site => d.site(),
             Shield => d.shield(),
             _ => d.dashboard(w),
         }
@@ -1365,6 +1443,14 @@ impl Draw<'_> {
     }
     unsafe fn shield(&mut self) {
         let guard = SCREEN.with_borrow(|s| s.shield.clone());
+        let (head, foot) = SHIELD;
+        self.clip = Some((px(head), px(self.h - foot)));
+        self.y = head - self.s.scroll;
+        let start = self.y;
+        self.blocked(guard.as_ref());
+        let middle = self.y - start;
+        self.frame(head, foot);
+        self.y = 12;
         let host = guard
             .as_ref()
             .map(|g| g.host.borrow().clone())
@@ -1426,15 +1512,19 @@ impl Draw<'_> {
             MUTED,
             false,
         );
-        self.y += 120;
+        self.y += 113;
+        self.caption("Blocked domains");
+        self.y = self.h - foot + 3;
+        self.separator();
         self.line(
             0xe713,
             "Filter lists and settings",
             "›",
             Click::Page(Protection),
         );
-        self.separator();
-        self.caption("Blocked domains");
+        self.scrolls(middle, head, foot);
+    }
+    unsafe fn blocked(&mut self, guard: Option<&Rc<super::protection::Shield>>) {
         if let Some(g) = guard {
             let mut rows = g
                 .details
@@ -1466,10 +1556,160 @@ impl Draw<'_> {
                 self.y += 31;
             }
         }
-        if count == 0 {
+        if guard.is_none_or(|g| g.details.borrow().is_empty()) {
             self.info("No blocked requests on this page.");
         }
-        self.info("Switching protection reloads this site in this window.");
+    }
+    // A row of the site menu.
+    unsafe fn entry(&mut self, icon: u16, label: &str, arrow: u16, c: Click) {
+        let r = rect(self.x - 4, self.y, self.w + 8, 40);
+        if self.hit(r, c) {
+            self.g.panel(r, 8, 0x30283e);
+        }
+        self.g.glyph(rect(self.x, self.y, 32, 40), icon, 16, 0xd1c6ee);
+        text(self.dc, rect(self.x + 40, self.y, self.w - 80, 39), label, 14, 600, WHITE, false);
+        self.g.glyph(rect(self.x + self.w - 32, self.y, 28, 40), arrow, 11, MUTED);
+        self.y += 41;
+    }
+    unsafe fn site(&mut self) {
+        let Some(site) = permit::current() else { return };
+        let (name, secure) = (permit::name(&site).to_owned(), site.starts_with("https:"));
+        let (x, w, tab) = (self.x, self.w, self.s.tab);
+        let title = ["", "Security", "Cookies and site data", "Certificate"][tab as usize % 4];
+        self.button_icon(rect(x + w - 32, self.y, 32, 32), 0xe711, Click::Hide);
+        if tab == 0 {
+            text(self.dc, rect(x + 6, self.y, w - 46, 34), &name, 17, 650, WHITE, false);
+        } else {
+            self.button_icon(rect(x, self.y, 32, 32), 0xe72b, Click::SiteTab(if tab == 3 { 1 } else { 0 }));
+            text(self.dc, rect(x + 40, self.y - 4, w - 80, 24), title, 16, 650, WHITE, false);
+            text(self.dc, rect(x + 40, self.y + 17, w - 80, 20), &name, 12, 400, MUTED, false);
+        }
+        self.y += 40;
+        self.separator();
+        let lock = if secure { 0xe72e } else { 0xe785 };
+        let state = if secure { "Connection is secure" } else { "Connection is not secure" };
+        match tab {
+            1 => {
+                self.g.glyph(rect(x, self.y + 4, 32, 32), lock, 16, if secure { 0xd1c6ee } else { 0xffb453 });
+                text(self.dc, rect(x + 40, self.y + 4, w - 44, 28), state, 14, 600, WHITE, false);
+                let about = if secure {
+                    "What you send to this site, such as passwords or card numbers, is private on the way."
+                } else {
+                    "Others on the network can read or change what you send here. Do not enter passwords."
+                };
+                wrapped(self.dc, x + 40, self.y + 34, w - 48, about, (13, 400, MUTED), true);
+                self.y += 98;
+                if secure {
+                    self.entry(0xeb95, "Certificate details", 0xe76c, Click::SiteTab(3));
+                }
+            }
+            3 => {
+                match permit::certificate() {
+                    None => self.info("Reading…"),
+                    Some(l) if l.is_empty() => self.info("Reload the page to see its certificate."),
+                    Some(l) => {
+                        for (name, value) in l {
+                            text(self.dc, rect(x + 6, self.y, 96, 28), name, 13, 400, MUTED, false);
+                            if value.len() == 64 {
+                                for (i, part) in [&value[..32], &value[32..]].iter().enumerate() {
+                                    let r = rect(x + 104, self.y + i as i32 * 19, w - 106, 28);
+                                    text(self.dc, r, part, 11, 500, WHITE, false);
+                                }
+                            } else {
+                                text(self.dc, rect(x + 104, self.y, w - 106, 28), &value, 13, 550, WHITE, false);
+                            }
+                            self.y += 32;
+                        }
+                    }
+                }
+            }
+            2 => {
+                let u = permit::usage();
+                let used = match (u.cookies, u.bytes) {
+                    (Some(n), Some(b)) => format!("{}   ·   {} of data", cookies(n), permit::size(b)),
+                    (Some(n), None) => cookies(n),
+                    _ => "Counting…".into(),
+                };
+                text(self.dc, rect(x + 40, self.y, w - 44, 30), &used, 14, 500, WHITE, false);
+                self.g.glyph(rect(x, self.y, 32, 30), 0xe8f1, 16, 0xd1c6ee);
+                self.y += 36;
+                self.entry(0xe74d, "Delete the data of this site", 0, Click::SiteDelete);
+                self.entry(0xe713, "Manage", 0xe8a7, Click::SiteOpen(Some(site)));
+            }
+            _ => {
+                self.entry(lock, state, 0xe76c, Click::SiteTab(1));
+                self.entry(0xe8f1, "Cookies and site data", 0xe76c, Click::SiteTab(2));
+                self.entry(0xe713, "Site settings", 0xe8a7, Click::SiteOpen(Some(site)));
+            }
+        }
+    }
+    unsafe fn button_icon(&mut self, r: RECT, icon: u16, c: Click) {
+        if self.hit(r, c) {
+            self.g.panel(r, 8, 0x383246);
+        }
+        self.g.glyph(r, icon, 13, WHITE);
+    }
+    unsafe fn site_settings(&mut self) {
+        let Some(site) = permit::current() else {
+            let list = store::permitted();
+            self.info(if list.is_empty() {
+                "No site has settings of its own yet. Open one with the button left of the address."
+            } else {
+                "Sites with settings of their own."
+            });
+            for (site, n) in list {
+                let about = format!("{n} {}", if n == 1 { "choice" } else { "choices" });
+                self.option(permit::name(&site), &about, "Open", Click::SiteOpen(Some(site.clone())), false);
+            }
+            return;
+        };
+        let u = permit::usage();
+        let used = match (u.cookies, u.bytes) {
+            (Some(n), Some(b)) => format!("{}   ·   {} of other data", cookies(n), permit::size(b)),
+            (Some(n), None) => cookies(n),
+            _ if api::page().is_none() => "Open a page to see its size.".into(),
+            _ => "Counting…".into(),
+        };
+        self.option("Cookies and site data", &used, "Delete data", Click::SiteDelete, false);
+        self.option(
+            "Permissions",
+            "Changes to JavaScript and images apply after you reload the page.",
+            "Reset all",
+            Click::SiteReset,
+            false,
+        );
+        let (x, w) = (self.x, self.w);
+        for k in &permit::KINDS {
+            let y = self.y;
+            if y > -44 && y < self.h {
+                self.g.panel(rect(x, y, w, 40), 10, CARD);
+                self.g.glyph(rect(x + 8, y, 32, 40), k.icon, 16, MUTED);
+                text(self.dc, rect(x + 48, y, w - 330, 40), k.label, 14, 550, WHITE, false);
+                let now = permit::choice(&site, k.key);
+                // A usual value that is also a choice does not need a button of its own.
+                let usual = match k.usual {
+                    "Allow" => permit::Choice::Allow,
+                    "Block" => permit::Choice::Block,
+                    _ => permit::Choice::Default,
+                };
+                let mut right = x + w - 8;
+                for (c, name) in [
+                    (permit::Choice::Block, "Block"),
+                    (permit::Choice::Allow, "Allow"),
+                    (permit::Choice::Default, k.usual),
+                ] {
+                    if c == permit::Choice::Default && usual != c {
+                        continue;
+                    }
+                    let on = now == c || now == permit::Choice::Default && c == usual;
+                    let wide = if name.len() > 6 { 92 } else { 72 };
+                    right -= wide;
+                    let set = if c == usual { permit::Choice::Default } else { c };
+                    self.button(rect(right, y + 6, wide - 6, 28), name, Click::SiteSet(k.key, set), on);
+                }
+            }
+            self.y += 46;
+        }
     }
 
     unsafe fn caption(&mut self, s: &str) {
@@ -1555,11 +1795,12 @@ impl Draw<'_> {
             WHITE,
             false,
         );
-        let step = ((self.h - 101) / NAV.len() as i32).clamp(25, 43);
+        let step = ((self.h - 107) / NAV.len() as i32).clamp(20, 43);
         for (i, (p, icon, title, _)) in NAV.iter().enumerate() {
             let y = 60 + i as i32 * step;
             let hot = self.hit(rect(17, y, side - 14, step - 2), Click::Page(*p));
-            if hot || self.s.page == *p {
+            let here = self.s.page == *p || self.s.page == SiteSettings && *p == Privacy;
+            if hot || here {
                 self.g.panel(
                     rect(17, y, side - 14, step - 2),
                     8,
@@ -1588,7 +1829,13 @@ impl Draw<'_> {
             Click::Hide,
             false,
         );
-        let (_, icon, title, desc) = NAV.iter().find(|row| row.0 == self.s.page).unwrap();
+        let site = permit::current().map(|s| permit::name(&s).to_owned());
+        let (icon, title, desc) = if self.s.page == SiteSettings {
+            (&0xe713, site.as_deref().unwrap_or("Site permissions"), &"What this site may do and store")
+        } else {
+            let n = NAV.iter().find(|row| row.0 == self.s.page).unwrap();
+            (&n.1, n.2, &n.3)
+        };
         let w = self.w;
         let y = self.y;
         self.g.gradient(rect(x, y, w, 87), 17, tone(), accent());
@@ -1755,6 +2002,7 @@ impl Draw<'_> {
                 }
                 self.info("Engine by Brave Software. Filter data by the EasyList authors.");
             }
+            SiteSettings => self.site_settings(),
             Privacy => {
                 let duck = store::pref("duck");
                 self.option(
@@ -1777,7 +2025,14 @@ impl Draw<'_> {
                 self.toggle(
                     "ask",
                     "Let sites ask for access",
-                    "Camera, microphone, location and clipboard. Off blocks every request.",
+                    "Camera, microphone, location and more. Off blocks every question.",
+                );
+                self.option(
+                    "Site permissions",
+                    "Sites with choices of their own.",
+                    "Manage",
+                    Click::SiteOpen(None),
+                    false,
                 );
                 if !private() {
                     self.toggle(

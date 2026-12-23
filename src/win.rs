@@ -52,6 +52,8 @@ fn post(e: Event) {
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "permit.rs"]
+mod permit;
 #[path = "notes.rs"]
 mod notes;
 #[path = "suggest.rs"]
@@ -163,6 +165,13 @@ impl View {
                     Ok(())
                 })),
             );
+        }
+    }
+    // A site can be silenced in its settings.
+    pub fn sound(&self) {
+        let quiet = permit::blocked(&self.shield.address(), "sound");
+        unsafe {
+            let _ = self.web.cast::<ICoreWebView2_8>().and_then(|w| w.SetIsMuted(quiet));
         }
     }
     pub fn show(&self, show: bool) {
@@ -833,6 +842,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 warm();
             }
         }
+        permit::CHANGED => panel::refresh_site(),
         suggest::CHANGED => suggest::news(),
         WM_TIMER if wp == suggest::ASK_TIMER => suggest::ask(),
         extension::CHANGED => extension::news(),
