@@ -74,6 +74,8 @@ mod lists;
 mod panel;
 #[path = "question.rs"]
 mod question;
+#[path = "stray.rs"]
+mod stray;
 #[path = "protection.rs"]
 mod protection;
 #[path = "record.rs"]
@@ -238,6 +240,7 @@ impl View {
             })),
             &mut token,
         )?;
+        stray::watch(w);
         site::install(w, id, &self.shield)?;
         strip::install(w, id)?;
         w.cast::<ICoreWebView2_2>()?.add_DOMContentLoaded(

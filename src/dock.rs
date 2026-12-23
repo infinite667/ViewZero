@@ -109,6 +109,10 @@ pub fn expect() {
         }
     }
 }
+// The tools window may come at any moment.
+pub fn expected() -> bool {
+    ASKED.get().is_some_and(|a| a.1.elapsed().as_secs() < 8)
+}
 unsafe extern "system" fn event(_: HWINEVENTHOOK, what: u32, win: HWND, object: i32, _: i32, _: u32, _: u32) {
     if object != 0 || win.is_null() {
         return;

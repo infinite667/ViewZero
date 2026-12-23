@@ -622,7 +622,7 @@ pub unsafe fn work() {
     if JOBS.with_borrow(|j| j.is_empty()) {
         return;
     }
-    let page = actions::page().or_else(|| HELPER.with_borrow(|h| h.as_ref()?.CoreWebView2().ok()));
+    let page = any_page();
     if let Some(page) = page {
         for job in JOBS.take() {
             let clearing = matches!(job, Job::Clear(..));
@@ -645,6 +645,9 @@ pub unsafe fn work() {
             failed();
             return Ok(());
         }
+        if let Some(Ok(page)) = c.as_ref().map(|c| c.CoreWebView2()) {
+            stray::watch(&page);
+        }
         HELPER.set(c);
         work();
         Ok(())
@@ -660,10 +663,21 @@ fn close_helper() {
         }
     }
 }
+pub fn any_page() -> Option<ICoreWebView2> {
+    unsafe { actions::page().or_else(|| HELPER.with_borrow(|h| h.as_ref()?.CoreWebView2().ok())) }
+}
+// An extension may show a last page after it was removed, and the engine has to live until then.
+const LAST: usize = 16;
+unsafe extern "system" fn last(win: HWND, _: u32, id: usize, _: u32) {
+    KillTimer(win, id);
+    close_helper();
+}
 fn done(note: &str) {
     NOTE.set(note.into());
     LIST.take();
-    close_helper();
+    if HELPER.with_borrow(|h| h.is_some()) {
+        unsafe { SetTimer(hwnd(), LAST, 4000, Some(last)) };
+    }
     if let Some(page) = actions::page() {
         store_page(&page);
     }

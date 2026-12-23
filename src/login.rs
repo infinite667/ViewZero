@@ -35,7 +35,7 @@ thread_local! {
 pub fn safe(site: &str) -> bool {
     crate::rules::origin(site).is_some()
 }
-fn call(web: &ICoreWebView2, method: &str, p: serde_json::Value, done: impl FnOnce(serde_json::Value) + 'static) {
+pub fn call(web: &ICoreWebView2, method: &str, p: serde_json::Value, done: impl FnOnce(serde_json::Value) + 'static) {
     unsafe {
         let _ = web.CallDevToolsProtocolMethod(
             PCWSTR(wide(method).as_ptr()),
