@@ -23,6 +23,7 @@
 - [Overview](#overview)
 - [Project Details](#project-details)
 - [Features](#features)
+- [Comparison](#comparison)
 - [Platform Support](#platform-support)
 - [Installation](#installation)
 - [Extensions](#extensions)
@@ -55,7 +56,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Type | Web browser |
 | Programming Language | Rust |
 | Platforms | Windows, Linux, macOS |
-| Setup Size | 6.4 MB on Windows |
+| Setup Size | 6.6 MB on Windows |
 | Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules |
 | Updates | From GitHub, after asking you (Windows) |
 | Licence | Source available |
@@ -88,6 +89,58 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Vertical Tabs | Shows the tabs as a list at the side instead of at the top |
 | Sleeping Tabs | Frees memory from tabs you do not use |
 | Bookmarks and History | Kept on your PC only, encrypted on Windows |
+
+---
+
+## Comparison
+
+We tested ViewZero beside Chrome, Brave and Firefox on one Windows 11 PC on 23 December 2026. Lower is better.
+
+| Measurement | ViewZero | Chrome | Brave | Firefox |
+|---|---:|---:|---:|---:|
+| Window on the screen | **0.04 s** | 0.22 s | 0.25 s | 0.50 s |
+| Simple page visible | **0.41 s** | 0.43 s | 1.03 s | 0.82 s |
+| Install time | **0.2 s** | 16.8 s | Not measured | 24.6 s |
+| Setup file | **6.6 MB** | 167.3 MB | 167.6 MB | 92.9 MB |
+| Space on the disk | **10.3 MB** | 518 MB | 1,114 MB | 362 MB |
+| Memory, home screen | **4 MB** | 366 MB | 395 MB | 755 MB |
+| Memory, Wikipedia article | **255 MB** | 312 MB | 311 MB | 807 MB |
+| Memory, news site | **358 MB** | 429 MB | 459 MB | 856 MB |
+
+ViewZero is this small because it uses Microsoft WebView2, the web engine that Windows 11 already has. WebView2 takes about 658 MB, which is not counted in "Space on the disk". Its memory is counted.
+
+✓ means built in, without an extension. ✗ means not built in.
+
+| Feature | ViewZero | Chrome | Brave | Firefox |
+|---|:---:|:---:|:---:|:---:|
+| Blocks ads from the start | ✓ | ✗ | ✓ | ✗ Trackers only |
+| Downloads torrents | ✓ | ✗ | ✗ | ✗ |
+| Records a page as video | ✓ | ✗ | ✗ | ✗ |
+| Encrypts history on the disk | ✓ | ✗ | ✗ | ✗ |
+| Own master password for saved logins | ✓ | ✗ Windows Hello | ✗ Windows Hello | ✓ If turned on |
+| Sends no usage reports to its maker | ✓ The web engine is from Microsoft | ✗ Can turn off | ✗ Can turn off | ✗ Can turn off |
+| Setup under 10 MB | ✓ | ✗ | ✗ | ✗ |
+| Saves a screenshot of the page | ✓ | ✗ | ✓ If turned on | ✓ |
+| Chrome extensions | ✓ Most | ✓ | ✓ | ✗ Has its own |
+| Translates pages | ✓ On your PC | ✓ | ✓ | ✓ |
+| Vertical tabs | ✓ | ✓ | ✓ | ✓ |
+| Reading mode | ✓ | ✓ | ✓ | ✓ |
+| Profiles | ✓ | ✓ | ✓ | ✓ |
+| Guest window | ✓ | ✓ | ✓ | ✗ |
+| Tab groups | ✓ | ✓ | ✓ | ✓ |
+| Asks before a site reaches your local network | ✓ | ✓ | ✓ | ✓ |
+| Private window | ✓ | ✓ | ✓ | ✓ |
+
+<details>
+<summary>How it was tested</summary>
+
+- PC: AMD Ryzen 5 5600H, 14 GB of memory, no antivirus active.
+- Versions: ViewZero 0.4.7, Chrome 159.0.8154.113, Brave 1.101.68, Firefox 162.0.2, each with a new, empty profile. The features and the setup size of ViewZero are those of 0.4.8.
+- Start times are the middle of 5 starts. All browsers had been started before. The simple page was stored on the same PC.
+- Memory is the private memory of all processes, including WebView2 for ViewZero. Home screen: middle of 3 runs. Websites: average of 2 runs. News sites change, so expect other numbers on other days.
+- Installs ran from full offline setups without windows. The ViewZero setup was timed with a test build that skips the shortcuts and the Windows registration. Brave was already on the PC, so its install was not timed, and 564 MB of its folder is a copy of its installer.
+
+</details>
 
 ---
 
@@ -206,7 +259,7 @@ These are for Windows.
 - Searches you type in the address bar go to your search engine to get suggestions. Addresses do not, and private windows never send any. Turn it off in Privacy.
 - History and bookmarks stay on your PC. On Windows they are encrypted for your account, so another account or a copy of the files cannot read them. A program that runs in your own account could. On Linux and macOS they are not encrypted.
 - Translation runs on your PC. Mozilla's server sees which languages you download, but never a page or its address.
-- Profiles exist only on your PC. There is no sync.
+- Profiles exist only on your PC. There is no sync between devices.
 - ViewZero for Windows remembers what each site may use, and you can change it at the left end of the address. On Linux and macOS, permissions last until the window closes.
 - An update installs only after you agree, and only if the file matches the checksum on GitHub.
 - A torrent never overwrites your files, and unsafe file names are refused.
