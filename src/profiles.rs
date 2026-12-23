@@ -213,7 +213,17 @@ pub fn sweep() {
 }
 
 // ---- Which windows are open. Each window says to whom it belongs.
-const TAG: windows::core::PCWSTR = windows::core::w!("ViewZeroProfile");
+// The name holds the data folder, so that a copy with other data does not count.
+fn tag() -> *const u16 {
+    static TAG: OnceLock<Vec<u16>> = OnceLock::new();
+    TAG.get_or_init(|| {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        root().hash(&mut h);
+        wide(&format!("ViewZeroProfile{:x}", h.finish()))
+    })
+    .as_ptr()
+}
 const GUEST: usize = 1 << 40;
 const PRIVATE: usize = 1 << 41;
 fn mark_of(me: Me) -> usize {
@@ -225,7 +235,7 @@ fn mark_of(me: Me) -> usize {
 pub fn mark(win: HWND) {
     let more = if private() { PRIVATE } else { 0 };
     unsafe {
-        SetPropW(win, TAG.0, (mark_of(me()) | more) as HANDLE);
+        SetPropW(win, tag(), (mark_of(me()) | more) as HANDLE);
     }
 }
 unsafe fn each(mut look: impl FnMut(HWND, usize) -> bool) -> Option<HWND> {
@@ -236,7 +246,7 @@ unsafe fn each(mut look: impl FnMut(HWND, usize) -> bool) -> Option<HWND> {
         if win.is_null() {
             return None;
         }
-        if win != hwnd() && look(win, GetPropW(win, TAG.0) as usize) {
+        if win != hwnd() && look(win, GetPropW(win, tag()) as usize) {
             return Some(win);
         }
     }

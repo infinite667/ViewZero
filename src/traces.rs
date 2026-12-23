@@ -2,7 +2,8 @@
 // has its own encrypted history, so the engine is told not to keep one, and what it writes
 // anyway is deleted when its last window closes and again before the next start.
 //
-// Its cookies, cache and the data that sites store have to stay. "Clear browsing data" is for those.
+// The cache goes too, because it holds whole pages with their addresses. Cookies and the data
+// that sites store have to stay, or every sign-in would be lost. "Clear browsing data" is for those.
 use super::*;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ const FILES: [&str; 9] = [
     r"Network\Reporting and NEL",
     r"Network\Network Persistent State",
 ];
-const FOLDERS: [&str; 2] = ["Sessions", "Site Characteristics Database"];
+const FOLDERS: [&str; 5] = ["Sessions", "Site Characteristics Database", "Cache", "Code Cache", "Shared Dictionary"];
 fn data(engine: &Path) -> PathBuf {
     engine.join("EBWebView").join("Default")
 }
@@ -53,6 +54,7 @@ fn clean(folder: &Path) -> bool {
     for name in FILES {
         gone(&folder.join(name));
         gone(&folder.join(format!("{name}-journal")));
+        gone(&folder.join(format!("{name}-wal")));
     }
     for name in FOLDERS {
         let _ = std::fs::remove_dir_all(folder.join(name));
@@ -89,7 +91,7 @@ fn forget(all: &mut Value) -> bool {
         changed = h.insert("saving_disabled".into(), true.into()) != Some(true.into());
     }
     if let Some(lists) = all.pointer_mut("/profile/content_settings/exceptions").and_then(|v| v.as_object_mut()) {
-        for name in ["site_engagement", "media_engagement", "trackers_data"] {
+        for name in ["site_engagement", "media_engagement", "trackers_data", "client_hints"] {
             changed |= lists.remove(name).is_some();
         }
     }
