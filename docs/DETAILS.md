@@ -112,6 +112,23 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - Drag a tab to move it, or onto a group to add it. Right-click it to pin, mute, duplicate or group it. A click on the name of a group folds it, and a right-click changes its name and colour.
 - Groups and pinned tabs come back with "Restore tabs".
 
+With "Vertical tabs" in Appearance the tabs are a list at the left side, and the window has one row at the top instead of two. The edge of the list can be dragged. Below 130 pixels it shows only the icons.
+
+## Reading mode
+
+The book button shows on pages that look like an article, and F9 tries it on any page. Mozilla's Readability finds the article in a copy of the page. ViewZero removes scripts, forms, frames and styles from it and shows it in a layer above the page. The scripts run in a world of their own, so the page cannot call or change them. The page itself stays as it was.
+
+## Translation
+
+The engine is Mozilla's Bergamot, the one in Firefox. It runs as WebAssembly in a page of its own that has no window, no extensions and no network: ViewZero answers all its requests itself. The page closes 90 seconds after the last use, which frees about 260 MB.
+
+- The first use of a language downloads the engine (1.2 MB) and one or two directions of about 15 to 60 MB each from `firefox.settings.services.mozilla.com` and `firefox-settings-attachments.cdn.mozilla.net`. Every file must match its SHA-256. The one of the engine is fixed in ViewZero.
+- The files are in `%LOCALAPPDATA%\ViewZero\Languages` for all profiles. The Translation page removes them.
+- Languages other than English go through English.
+- What you see is translated first. Text that the page adds later follows. Further pages of the same site in the same language follow until you press "Show original".
+- ViewZero puts text back only as text, never as code of the page. Text inside frames is not translated.
+- The language comes from the page, but common words overrule it when they are clear. This happens on your PC.
+
 ## Developer tools
 
 - F12, "Inspect" and "Open console" open them at the right side of the page. Each tab has its own. Drag the edge to change the width. The two buttons above them open a window of their own or close them.

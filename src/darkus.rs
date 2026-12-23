@@ -405,7 +405,8 @@ impl Drop for Wallpaper {
 }
 impl Wallpaper {
     unsafe fn draw(slot: &mut Option<Self>, dc: HDC, w: i32, h: i32) {
-        let (w, h) = (px(w), px(h - BAR));
+        let left = px(strip::side());
+        let (w, h) = (px(w) - left, px(h - bar()));
         if w <= 0 || h <= 0 {
             return;
         }
@@ -431,7 +432,7 @@ impl Wallpaper {
                 }
             }
         }
-        BitBlt(dc, 0, px(BAR), w, h, tmp, 0, 0, SRCCOPY);
+        BitBlt(dc, left, px(bar()), w, h, tmp, 0, 0, SRCCOPY);
         SelectObject(tmp, old);
         DeleteDC(tmp);
     }
@@ -473,9 +474,19 @@ impl Screen {
         if self.home && !self.photo {
             g.panel(rect(0, 0, w, h), 0, BG);
         }
-        g.panel(rect(0, 0, w, 40), 0, BG);
-        g.panel(rect(0, 40, w, BAR - 40), 0, PANEL);
-        self.strip(&g, dc, w);
+        let up = strip::upright();
+        if !up {
+            g.panel(rect(0, 0, w, 40), 0, BG);
+        }
+        // The row with the address ends before the window buttons when it is the only row.
+        let (top, all) = (line(), w);
+        let w = row(w);
+        g.panel(rect(0, top, all, 46), 0, PANEL);
+        if up {
+            self.list(&g, dc, h);
+        } else {
+            self.strip(&g, dc, all);
+        }
         for (i, (action, code)) in [
             (Min, 0xe921),
             (
@@ -493,7 +504,7 @@ impl Screen {
         {
             self.button(
                 &g,
-                rect(w - 137 + i as i32 * 45, 2, 44, 36),
+                rect(all - 137 + i as i32 * 45, if up { 5 } else { 2 }, 44, 36),
                 action,
                 code,
                 11,
@@ -501,7 +512,7 @@ impl Screen {
         }
         let loading = self.shield.as_ref().is_some_and(|s| s.loading.get());
         if loading {
-            g.panel(rect(0, BAR - 2, w, 2), 0, accent());
+            g.panel(rect(0, bar() - 2, all, 2), 0, accent());
         }
         for (i, (code, cmd)) in [
             (0xe72b, Back),
@@ -516,11 +527,11 @@ impl Screen {
         .into_iter()
         .enumerate()
         {
-            self.button(&g, rect(7 + 35 * i as i32, 47, 32, 32), Run(cmd), code, 16);
+            self.button(&g, rect(7 + 35 * i as i32, top + 7, 32, 32), Run(cmd), code, 16);
         }
-        let (ax, aw) = address_box(w);
+        let (ax, aw) = address_box(all);
         g.panel(
-            rect(ax, 45, aw, 36),
+            rect(ax, top + 5, aw, 36),
             11,
             if GetFocus() == EDIT.get() {
                 accent()
@@ -528,10 +539,10 @@ impl Screen {
                 0x393444
             },
         );
-        g.panel(rect(ax + 1, 46, aw - 2, 34), 10, ADDRESS);
+        g.panel(rect(ax + 1, top + 6, aw - 2, 34), 10, ADDRESS);
         // The site menu. Pages that never opened have none.
         if !self.home && self.err.is_none() && allowed(&self.url) {
-            let r = rect(ax + 4, 48, if self.insecure { 91 } else { 29 }, 30);
+            let r = rect(ax + 4, top + 8, if self.insecure { 91 } else { 29 }, 30);
             if self.add(r, Run(Utility(panel::SITE))) {
                 g.panel(r, 8, 0x302541);
             }
@@ -539,7 +550,7 @@ impl Screen {
         if self.insecure {
             text(
                 dc,
-                rect(ax + 5, 45, 89, 35),
+                rect(ax + 5, top + 5, 89, 35),
                 "Not secure",
                 13,
                 600,
@@ -548,7 +559,7 @@ impl Screen {
             );
         } else {
             g.glyph(
-                rect(ax + 2, 45, 32, 36),
+                rect(ax + 2, top + 5, 32, 36),
                 if self.home {
                     0xe721
                 } else if self.err.is_some() || site::blank(&self.url) {
@@ -561,19 +572,14 @@ impl Screen {
                 0xbab4cb,
             );
         }
-        if !private() && !self.home {
-            self.button(
-                &g,
-                rect(ax + aw - 91, 48, 31, 30),
-                Run(Utility(68)),
-                if self.saved { 0xe735 } else { 0xe734 },
-                15,
-            );
+        for (i, (tool, icon, lit)) in self.tools.clone().into_iter().enumerate() {
+            let r = rect(ax + aw - 91 - 32 * i as i32, top + 8, 31, 30);
+            if lit {
+                g.panel(r, 8, tone());
+            }
+            self.button(&g, r, Run(Utility(tool)), icon, 15);
         }
-        if self.key && !self.home {
-            self.button(&g, rect(ax + aw - if private() { 91 } else { 123 }, 48, 31, 30), Run(Utility(panel::KEY)), 0xe8d7, 15);
-        }
-        let shield = rect(ax + aw - 59, 48, 54, 30);
+        let shield = rect(ax + aw - 59, top + 8, 54, 30);
         let badge = self
             .shield
             .as_ref()
@@ -582,26 +588,26 @@ impl Screen {
             g.panel(shield, 8, 0x302541);
         }
         let color = if badge == "Off" { 0xffb453 } else { accent() };
-        g.glyph(rect(ax + aw - 60, 48, 30, 30), 0xea18, 16, color);
+        g.glyph(rect(ax + aw - 60, top + 8, 30, 30), 0xea18, 16, color);
         text(
             dc,
-            rect(ax + aw - 33, 47, 27, 31),
+            rect(ax + aw - 33, top + 7, 27, 31),
             &badge,
             12,
             600,
             color,
             true,
         );
-        self.button(&g, rect(w - 204, 47, 31, 32), Run(Utility(89)), 0xea86, 16);
+        self.button(&g, rect(w - 204, top + 7, 31, 32), Run(Utility(89)), 0xea86, 16);
         // This page of the Chrome Web Store has something to add, or a newer version waits.
         if !private() && (!extension::waiting().is_empty()
                 || extension::offered(&self.url).is_some_and(|id| !extension::known(&id)))
         {
-            g.panel(rect(w - 183, 50, 7, 7), 4, accent());
+            g.panel(rect(w - 183, top + 10, 7, 7), 4, accent());
         }
-        self.button(&g, rect(w - 171, 47, 31, 32), Run(Utility(83)), 0xe722, 16);
+        self.button(&g, rect(w - 171, top + 7, 31, 32), Run(Utility(83)), 0xe722, 16);
         // While recording, this button shows it and stops it.
-        let r = rect(w - 138, 47, 31, 32);
+        let r = rect(w - 138, top + 7, 31, 32);
         if record::active() {
             let hot = self.add(r, Run(Utility(69)));
             g.panel(r, 7, if hot { 0xf0476a } else { 0xcc294e });
@@ -609,26 +615,29 @@ impl Screen {
         } else {
             self.button(&g, r, Run(Utility(69)), 0xe714, 16);
         }
-        self.button(&g, rect(w - 105, 47, 31, 32), Run(Utility(74)), 0xe896, 16);
+        self.button(&g, rect(w - 105, top + 7, 31, 32), Run(Utility(74)), 0xe896, 16);
         // The padlock is open while the passwords are.
         let lock = if panel::passwords::unlocked() { 0xe785 } else { 0xe72e };
-        self.button(&g, rect(w - 72, 47, 31, 32), Run(Utility(panel::VAULT)), lock, 16);
+        self.button(&g, rect(w - 72, top + 7, 31, 32), Run(Utility(panel::VAULT)), lock, 16);
         if actions::busy() {
-            g.panel(rect(w - 84, 50, 7, 7), 4, accent());
+            g.panel(rect(w - 84, top + 10, 7, 7), 4, accent());
         }
         if let Some((name, color)) = profiles::chip() {
-            let r = rect(w - 204 - PRIVATE, 47, PRIVATE - 6, 32);
+            let r = rect(w - 204 - PRIVATE, top + 7, PRIVATE - 6, 32);
             self.add(r, Run(Utility(panel::PROFILES)));
             g.panel(r, 11, color);
             text(dc, RECT { left: r.left + px(7), right: r.right - px(7), ..r }, &name, 13, 600, 0xf0e9ff, true);
         }
-        self.button(&g, rect(w - 39, 47, 32, 32), Menu, 0xe700, 16);
+        self.button(&g, rect(w - 39, top + 7, 32, 32), Menu, 0xe700, 16);
         if update::waiting().is_some() {
-            g.panel(rect(w - 16, 49, 8, 8), 4, accent());
+            g.panel(rect(w - 16, top + 9, 8, 8), 4, accent());
         }
-        self.tools(&g, dc, w, h);
+        // From here on it is about the page.
+        let w = all;
+        let left = strip::side();
+        self.dock(&g, dc, w, h);
         if self.home {
-            let mid = w / 2;
+            let mid = (left + w) / 2;
             let y = center(h);
             if private() {
                 text(
@@ -791,18 +800,18 @@ impl Screen {
                 true,
             );
         } else if let Some(err) = self.err {
-            g.panel(rect(0, BAR, w, h - BAR), 0, BG);
-            let y = (BAR + (h - BAR) / 2 - 130).max(BAR + 12);
-            g.mark(w / 2 - 33, y, 66);
+            g.panel(rect(left, bar(), w - left, h - bar()), 0, BG);
+            let y = (bar() + (h - bar()) / 2 - 130).max(bar() + 12);
+            g.mark((left + w) / 2 - 33, y, 66);
             let (title, hint) = err.split_once('\n').unwrap_or((err, ""));
-            text(dc, rect(20, y + 80, w - 40, 44), title, 26, 600, WHITE, true);
+            text(dc, rect(left + 20, y + 80, w - left - 40, 44), title, 26, 600, WHITE, true);
             let mut line = y + 124;
             for s in hint.lines() {
-                text(dc, rect(20, line, w - 40, 26), s, 15, 400, 0xbab4cb, true);
+                text(dc, rect(left + 20, line, w - left - 40, 26), s, 15, 400, 0xbab4cb, true);
                 line += 26;
             }
             let host = crate::shield::hostname(&self.url);
-            text(dc, rect(20, line + 2, w - 40, 26), &host, 13, 500, accent(), true);
+            text(dc, rect(left + 20, line + 2, w - left - 40, 26), &host, 13, 500, accent(), true);
             line += 44;
             // The safe choice is the bright one.
             let buttons: &[(&str, u32, bool)] = if err == site::INSECURE {
@@ -812,7 +821,7 @@ impl Screen {
             };
             let total = buttons.len() as i32 * 172 - 12;
             for (i, &(label, key, main)) in buttons.iter().enumerate() {
-                let r = rect(w / 2 - total / 2 + i as i32 * 172, line, 160, 40);
+                let r = rect((left + w) / 2 - total / 2 + i as i32 * 172, line, 160, 40);
                 let cmd = if key == 0 { Reload } else { Utility(key) };
                 let hot = self.add(r, Run(cmd));
                 let fill = match (main, hot) {
@@ -825,10 +834,10 @@ impl Screen {
                 text(dc, r, label, 15, 600, WHITE, true);
             }
         } else if self.controller.is_none() {
-            g.panel(rect(0, BAR, w, h - BAR), 0, BG);
+            g.panel(rect(left, bar(), w - left, h - bar()), 0, BG);
             text(
                 dc,
-                rect(0, h / 2 - 22, w, 44),
+                rect(left, h / 2 - 22, w - left, 44),
                 "Opening page…",
                 16,
                 500,
@@ -842,8 +851,10 @@ pub unsafe fn paint() {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd(), &mut ps);
     let (w, h) = dimensions();
-    let height = if SCREEN.with_borrow(|s| s.controller.is_some() && s.err.is_none()) {
-        BAR + if dock::width() > 0 { dock::HEAD } else { 0 }
+    let height = if strip::side() > 0 {
+        h
+    } else if SCREEN.with_borrow(|s| s.controller.is_some() && s.err.is_none()) {
+        bar() + if dock::width() > 0 { dock::HEAD } else { 0 }
     } else {
         h
     };

@@ -445,8 +445,10 @@ mod tests {
     }
     #[test]
     fn finds_other_apps() {
-        // Every Windows has a browser. Nothing opens an invented kind of link.
-        assert!(other_app("https").is_some_and(|n| !n.trim().is_empty()));
+        // Windows forgets the browser for links when a new one was installed, but some kind of
+        // file always has a program. Nothing opens an invented kind of link.
+        let known: Vec<_> = ["https", ".html", ".txt", ".msi", ".zip"].iter().filter_map(|k| other_app(k)).collect();
+        assert!(!known.is_empty() && known.iter().all(|n| !n.trim().is_empty()));
         assert_eq!(other_app("viewzero-no-such-link"), None);
     }
     #[test]

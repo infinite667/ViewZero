@@ -288,6 +288,7 @@ pub fn pref(name: &str) -> bool {
                 | "suggest"
                 | "passwords"
                 | "recommend"
+                | "translate"
         ),
         |r| r[0] == "1",
     )

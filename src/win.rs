@@ -60,6 +60,10 @@ mod profiles;
 mod picker;
 #[path = "login.rs"]
 mod login;
+#[path = "reader.rs"]
+mod reader;
+#[path = "translate.rs"]
+mod translate;
 #[path = "vault.rs"]
 mod vault;
 #[path = "import.rs"]
@@ -244,6 +248,7 @@ impl View {
                     let mut url = PWSTR::null();
                     w.Source(&mut url)?;
                     post(Event::Source(id, take_pwstr(url)));
+                    reader::soon();
                 }
                 Ok(())
             })),
@@ -268,6 +273,7 @@ impl View {
             &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
                 shield.loading.set(false);
                 redraw();
+                reader::soon();
                 if let (Some(w), Some(a)) = (sender, args) {
                     login::attach(&w, id);
                     let mut success = windows::core::BOOL::default();
@@ -498,7 +504,22 @@ mod safe;
 #[path = "darkus.rs"]
 mod darkus;
 use darkus::*;
-const BAR: i32 = 86;
+// The height of everything above the page. With tabs at the side there is only one row.
+fn bar() -> i32 {
+    if strip::upright() { 46 } else { 86 }
+}
+// Where the row with the address begins.
+fn line() -> i32 {
+    bar() - 46
+}
+// How much of the width that row has. The window buttons share it when it is the only one.
+fn row(w: i32) -> i32 {
+    if strip::upright() { w - 137 - 30 } else { w }
+}
+thread_local! {
+    // The tab that was looked at last.
+    static LOOKED: Cell<u64> = const { Cell::new(0) };
+}
 const PRIVATE: i32 = 88;
 const UNLOAD_AFTER: u64 = 30 * 60;
 const ADDRESS: u32 = 0x101016;
@@ -518,6 +539,7 @@ enum Action {
 }
 #[derive(Default)]
 struct Screen {
+    tools: Vec<(u32, u16, bool)>,
     url: String,
     saved: bool,
     clock: bool,
@@ -547,6 +569,7 @@ impl Screen {
         self.photo = store::pref("wallpaper");
         self.shortcuts = store::pref("shortcuts");
         self.duck = store::pref("duck");
+        strip::settle();
         if !self.photo {
             self.wallpaper = None;
         }
@@ -567,26 +590,49 @@ fn bounds(c: &ICoreWebView2Controller) {
         let mut r = RECT::default();
         GetClientRect(hwnd(), &mut r);
         record::PAGE_TOP.store(
-            if site::full() { 0 } else { px(BAR) },
+            if site::full() { 0 } else { px(bar()) },
             std::sync::atomic::Ordering::Relaxed,
         );
+        record::PAGE_LEFT.store(px(strip::side()), std::sync::atomic::Ordering::Relaxed);
         record::PAGE_SIDE.store(px(dock::width()), std::sync::atomic::Ordering::Relaxed);
         let _ = c.SetBounds(Bounds {
-            left: 0,
-            top: if site::full() { 0 } else { px(BAR) },
-            right: r.right - px(dock::width()),
-            bottom: r.bottom.max(px(BAR)),
+            left: px(strip::side()),
+            top: if site::full() { 0 } else { px(bar()) },
+            right: (r.right - px(dock::width())).max(px(strip::side())),
+            bottom: r.bottom.max(px(bar())),
         });
     }
 }
 fn center(h: i32) -> i32 {
-    BAR + ((h - BAR) * 26 / 100).max(106)
+    bar() + ((h - bar()) * 26 / 100).max(106)
 }
 fn address_box(w: i32) -> (i32, i32) {
+    let w = row(w);
     // Private windows and windows of one of several profiles have a label beside the buttons.
     let used = 364 + if profiles::chip().is_some() { PRIVATE } else { 0 };
     let span = (w - used).min(1050);
     ((w - used - span) / 2 + 153, span)
+}
+// The buttons inside the address box, from the right: number, icon, and whether it is lit.
+fn tools() -> Vec<(u32, u16, bool)> {
+    let (home, saved, key) = SCREEN.with_borrow(|s| (s.home, s.saved, s.key));
+    let mut out = vec![];
+    if home {
+        return out;
+    }
+    if !private() {
+        out.push((68, if saved { 0xe735 } else { 0xe734 }, false));
+    }
+    if key {
+        out.push((panel::KEY, 0xe8d7, false));
+    }
+    if let Some(lit) = translate::button() {
+        out.push((reader::TRANSLATE, 0xe8c1, lit));
+    }
+    if let Some(lit) = reader::button() {
+        out.push((reader::READ, 0xe736, lit));
+    }
+    out
 }
 fn layout() {
     let (w, h) = dimensions();
@@ -598,18 +644,22 @@ fn layout() {
     let (home, http, c) = SCREEN.with_borrow(|s| (s.home, s.insecure, s.controller.clone()));
     let (x, width) = address_box(w);
     let pad = if http { 99 } else { 36 };
+    // In a narrow window the address keeps its room, and the last buttons make way.
+    let mut buttons = tools();
+    buttons.truncate(((width - pad - 60 - 120) / 32).max(1) as usize);
+    SCREEN.with_borrow_mut(|s| s.tools = buttons.clone());
     unsafe {
         MoveWindow(
             EDIT.get(),
             px(x + pad),
-            px(52),
-            px((width - pad - if key { 124 } else { 92 }).max(30)),
+            px(line() + 12),
+            px((width - pad - 60 - 32 * buttons.len() as i32).max(30)),
             px(21),
             1,
         );
         MoveWindow(
             SEARCH.get(),
-            px(w / 2 - 211),
+            px((strip::side() + w) / 2 - 211),
             px(center(h) - 11),
             px(410),
             px(23),
@@ -649,6 +699,12 @@ pub fn render(b: &Browser, update: bool) {
     });
     let open: Vec<_> = b.tabs.iter().map(|t| t.generation).collect();
     login::closed(&open);
+    reader::closed(&open);
+    translate::closed(&open);
+    let shown = t.generation;
+    if LOOKED.replace(shown) != shown {
+        reader::soon();
+    }
     dock::tabs(&open, t.generation);
     if update {
         panel::passwords::page_changed();
@@ -731,6 +787,8 @@ fn shortcut(key: u32) -> Option<Command> {
         }
         if key == 122 || key == 123 {
             Some(Utility(key))
+        } else if key == 120 {
+            Some(Utility(reader::READ))
         } else {
             (key == 116).then_some(Reload)
         }
@@ -844,14 +902,16 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                     return hit as isize;
                 }
             }
-            if y < px(40) && SCREEN.with_borrow(|s| s.hit(x, y).is_none()) {
+            let (left, wide) = address_box(w);
+            let address = y >= px(line()) && x >= px(left) && x < px(left + wide);
+            if y < px(40) && !address && SCREEN.with_borrow(|s| s.hit(x, y).is_none()) {
                 return HTCAPTION as isize;
             }
             return HTCLIENT as isize;
         }
         WM_GETMINMAXINFO => {
             (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
-                x: px(795),
+                x: px(if strip::upright() { 880 } else { 795 }),
                 y: px(475),
             };
         }
@@ -956,7 +1016,11 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         }
         site::CONTEXT => site::open_menu(),
         site::SCREEN_MODE => site::sync_full(),
+        WM_TIMER if wp == reader::TIMER => reader::look(),
+        WM_TIMER if wp == translate::REST => translate::rest(),
+        translate::NEWS => translate::news(wp, lp),
         site::ENGINE_LOST => {
+            translate::lost();
             ENV.take();
         }
         WM_TIMER if wp == 3 => {
@@ -978,21 +1042,22 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         }
         WM_CAPTURECHANGED if lp as HWND != win => {
             dock::release();
+            strip::release_edge();
             strip::release();
         }
         WM_MOUSEWHEEL => {
             let mut at = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
             ScreenToClient(win, &mut at);
-            if at.y < px(40) {
+            if strip::over(at) {
                 strip::wheel((wp >> 16) as i16 as i32);
             }
         }
         WM_LBUTTONDOWN | WM_RBUTTONUP => {
             let mut at = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
             let action = SCREEN.with_borrow(|s| s.hit(at.x, at.y).map(|i| s.hits[i].1));
-            if msg == WM_LBUTTONDOWN && dock::press(at.x, at.y) {
+            if msg == WM_LBUTTONDOWN && (dock::press(at.x, at.y) || strip::press_edge(at.x, at.y)) {
             } else if msg == WM_LBUTTONDOWN {
-                strip::press(at.x, action);
+                strip::press(at, action);
             } else {
                 ClientToScreen(win, &mut at);
                 strip::menu(action, at);
@@ -1001,10 +1066,10 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP => {
             let x = lp as i16 as i32;
             let y = (lp >> 16) as i16 as i32;
-            if msg == WM_MOUSEMOVE && (dock::moved(x) || strip::moved(x)) {
+            if msg == WM_MOUSEMOVE && (dock::moved(x) || strip::moved_edge(x) || strip::moved(x, y)) {
                 return 0;
             }
-            if msg == WM_LBUTTONUP && (dock::release() || strip::release()) {
+            if msg == WM_LBUTTONUP && (dock::release() || strip::release_edge() || strip::release()) {
                 return 0;
             }
             let (idx, action) = SCREEN.with_borrow(|s| {
@@ -1028,7 +1093,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 }
                 if idx.is_some() {
                     SetCursor(LoadCursorW(null_mut(), IDC_HAND));
-                } else if dock::on_edge(x, y) {
+                } else if dock::on_edge(x, y) || strip::on_edge(x, y) {
                     SetCursor(LoadCursorW(null_mut(), IDC_SIZEWE));
                 }
             } else if msg == WM_MBUTTONUP {
@@ -1037,7 +1102,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 }
             } else if let Some(a) = action {
                 act(a)
-            } else if y > px(40) && y < px(BAR) {
+            } else if y > px(line()) && y < px(bar()) {
                 focus();
             } else if SCREEN.with_borrow(|s| s.home)
                 && (y - px(center(dimensions().1))).abs() < px(28)

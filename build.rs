@@ -39,6 +39,8 @@ fn main() {
     }
     #[cfg(windows)]
     compile_filters();
+    #[cfg(windows)]
+    compile_scripts();
     let mut res = version::start();
     let sizes = [16u32, 24, 32, 48, 64, 128];
     let mut group = vec![0, 0, 1, 0, sizes.len() as u8, 0];
@@ -105,6 +107,28 @@ fn compile_filters() {
     let engine = adblock::Engine::new_with_filter_set(filters);
     let file = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("filters.lzms");
     std::fs::write(file, pack(&engine.serialize())).unwrap();
+}
+// The scripts for reading mode and translation are large as text and rarely needed.
+#[cfg(windows)]
+fn compile_scripts() {
+    let mut all = String::new();
+    for (i, group) in [
+        &["assets/mozilla/Readability-readerable.js", "src/reader.js"][..],
+        &["assets/mozilla/Readability.js"],
+        &["assets/mozilla/bergamot-translator.js"],
+        &["src/translate.js"],
+    ].iter().enumerate() {
+        if i > 0 {
+            all.push('\0');
+        }
+        for file in *group {
+            println!("cargo:rerun-if-changed={file}");
+            all += &std::fs::read_to_string(file).unwrap();
+            all.push('\n');
+        }
+    }
+    let file = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("scripts.lzms");
+    std::fs::write(file, pack(all.as_bytes())).unwrap();
 }
 #[cfg(windows)]
 fn pack(data: &[u8]) -> Vec<u8> {

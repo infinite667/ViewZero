@@ -1,4 +1,5 @@
-// The row of tabs at the top of the window: drawing, dragging, site icons and the menus.
+// The tabs, as a row at the top or as a list at the left side: drawing, dragging, site icons
+// and the menus. Both use the same places. In the list they count from the top down.
 use super::*;
 use windows::Win32::System::Com::IStream;
 use Action::*;
@@ -11,6 +12,53 @@ const MOST: i32 = 228;
 const LEFT: i32 = 7;
 // Buttons on the right, and a free piece to move the window with.
 const RIGHT: i32 = 137 + 30 + 34 + 30;
+// The list at the side: its first row, the height of a tab and of the name of a group.
+const HEAD: i32 = 44;
+const TALL: i32 = 38;
+const NAME: i32 = 34;
+// Below this width only the icons show.
+const SLIM: i32 = 52;
+const NARROW: i32 = 130;
+const WIDEST: i32 = 420;
+const EDGE: i32 = 5;
+thread_local! {
+    static UPRIGHT: Cell<bool> = const { Cell::new(false) };
+    static SIDE: Cell<i32> = const { Cell::new(0) };
+    static PULL: Cell<bool> = const { Cell::new(false) };
+}
+pub fn upright() -> bool {
+    UPRIGHT.get()
+}
+// Reads the setting, because drawing asks for it many times.
+pub fn settle() {
+    UPRIGHT.set(store::pref("vertical"));
+    if SIDE.get() == 0 {
+        SIDE.set(fair(store::number("tabs_width").map_or(224, |n| n as i32)));
+    }
+}
+fn fair(n: i32) -> i32 {
+    if n < NARROW { SLIM } else { n.min(WIDEST) }
+}
+// How much of the window the list takes. A page in full screen has all of it.
+pub fn side() -> i32 {
+    if !upright() || site::full() {
+        return 0;
+    }
+    // The page always keeps half of the window.
+    SIDE.get().min(dimensions().0 / 2).max(SLIM)
+}
+fn slim() -> bool {
+    side() < NARROW
+}
+// Where the tabs begin and how much room they have.
+fn span() -> (i32, i32) {
+    let (w, h) = dimensions();
+    if upright() {
+        (bar() + HEAD, (h - bar() - HEAD - 8).max(1))
+    } else {
+        (LEFT, w - LEFT - RIGHT)
+    }
+}
 #[derive(Clone)]
 pub struct Item {
     pub key: u64,
@@ -37,7 +85,7 @@ enum Piece {
 struct Drag {
     key: u64,
     from: i32,
-    // From the left edge of the tab to the pointer.
+    // From the beginning of the tab to the pointer.
     grab: i32,
     mouse: i32,
     moving: bool,
@@ -102,7 +150,10 @@ impl Strip {
         }
     }
     // Every visible piece with its place and width, and the width of everything.
-    fn places(&self, w: i32) -> (Vec<(Piece, i32, i32)>, i32) {
+    fn places(&self) -> (Vec<(Piece, i32, i32)>, i32) {
+        self.arrange(span().1, upright())
+    }
+    fn arrange(&self, room: i32, list: bool) -> (Vec<(Piece, i32, i32)>, i32) {
         let mut pieces = vec![];
         let mut last = 0;
         for (i, t) in self.tabs.iter().enumerate() {
@@ -116,14 +167,16 @@ impl Strip {
             }
         }
         let fixed = |p: &Piece| match *p {
+            Piece::Chip(_) if list => Some(NAME),
+            Piece::Tab(_) if list => Some(TALL),
             Piece::Chip(c) => Some(self.chips[c].wide + 8),
             Piece::Tab(i) => self.tabs[i].pinned.then_some(PIN),
         };
         let taken: i32 = pieces.iter().filter_map(fixed).sum();
         let count = pieces.iter().filter(|p| fixed(p).is_none()).count() as i32;
-        let each = ((w - LEFT - RIGHT - taken) / count.max(1)).clamp(LEAST, MOST);
+        let each = ((room - taken) / count.max(1)).clamp(LEAST, MOST);
         let mut x = 0;
-        let list = pieces
+        let all = pieces
             .into_iter()
             .map(|p| {
                 let wide = fixed(&p).unwrap_or(each);
@@ -131,22 +184,26 @@ impl Strip {
                 (p, x - wide, wide)
             })
             .collect();
-        (list, x)
+        (all, x)
+    }
+    // Keeps the tab in front in sight, and returns how far the tabs are rolled.
+    fn settle(&mut self, list: &[(Piece, i32, i32)], all: i32, room: i32) -> i32 {
+        if std::mem::take(&mut self.reveal) {
+            if let Some((_, x, wide)) = list.iter().find(|p| p.0 == Piece::Tab(self.at)) {
+                self.roll = self.roll.clamp((x + wide - room).min(*x), *x);
+            }
+        }
+        self.roll = self.roll.clamp(0, (all - room).max(0));
+        self.roll
     }
 }
 impl Screen {
     pub(super) unsafe fn strip(&mut self, g: &Canvas, dc: HDC, w: i32) {
-        let (list, all) = self.strip.places(w);
-        let room = w - LEFT - RIGHT;
+        let (list, all) = self.strip.places();
+        let room = span().1;
         let over = all > room;
-        let s = &mut self.strip;
-        if std::mem::take(&mut s.reveal) {
-            if let Some((_, x, wide)) = list.iter().find(|p| p.0 == Piece::Tab(s.at)) {
-                s.roll = s.roll.clamp((x + wide - room).min(*x), *x);
-            }
-        }
-        s.roll = s.roll.clamp(0, (all - room).max(0));
-        let (roll, drag) = (s.roll, s.drag.filter(|d| d.moving));
+        let roll = self.strip.settle(&list, all, room);
+        let drag = self.strip.drag.filter(|d| d.moving);
         let end = LEFT + room.min(all);
         let mut held = None;
         for (p, x, wide) in list {
@@ -176,6 +233,129 @@ impl Screen {
         self.button(g, rect(end + 3, 6, 30, 30), Run(New), 0xe710, 14);
         if over || self.strip.chips.iter().any(|c| c.group.folded) {
             self.button(g, rect(w - 137 - 34, 6, 30, 30), Run(Utility(panel::TABS)), 0xe70d, 11);
+        }
+    }
+    // The tabs as a list at the left side.
+    pub(super) unsafe fn list(&mut self, g: &Canvas, dc: HDC, h: i32) {
+        let w = side();
+        if w == 0 {
+            return;
+        }
+        g.panel(rect(0, bar(), w, h - bar()), 0, BG);
+        let (list, all) = self.strip.places();
+        let (start, room) = span();
+        let roll = self.strip.settle(&list, all, room);
+        let drag = self.strip.drag.filter(|d| d.moving);
+        let mut held = None;
+        for (p, y, tall) in list {
+            let y = start + y - roll;
+            if y + tall <= start || y >= start + room {
+                continue;
+            }
+            match p {
+                Piece::Chip(c) => self.name(g, dc, c, y, w),
+                Piece::Tab(i) => match drag {
+                    Some(d) if d.key == self.strip.tabs[i].key => {
+                        held = Some((i, (d.mouse - d.grab).clamp(start, (start + room - tall).max(start))));
+                    }
+                    _ => self.line(g, dc, i, y, w),
+                },
+            }
+        }
+        if let Some((i, y)) = held {
+            g.panel(rect(6, y, w - 12, TALL - 2), 9, 0x3d3654);
+            self.line(g, dc, i, y, w);
+        }
+        // Covers the tabs that reach past the ends.
+        g.panel(rect(0, bar(), w, HEAD), 0, BG);
+        g.panel(rect(0, start + room, w, (h - start - room).max(0)), 0, BG);
+        g.panel(rect(w - 1, bar(), 1, h - bar()), 0, 0x2a2734);
+        if all > room {
+            let tall = (room * room / all).max(24);
+            let y = start + (room - tall) * roll / (all - room).max(1);
+            g.panel(rect(w - 4, y, 3, tall), 1, 0x5b5470);
+        }
+        let new = rect(6, bar() + 6, if slim() { w - 12 } else { w - 48 }, 32);
+        if slim() {
+            self.button(g, new, Run(New), 0xe710, 14);
+            return;
+        }
+        if self.add(new, Run(New)) {
+            g.panel(new, 9, darkus::PANEL);
+        }
+        g.glyph(rect(14, bar() + 6, 20, 32), 0xe710, 13, 0xd6d2e1);
+        text(dc, rect(42, bar() + 6, w - 94, 31), "New tab", 13, 600, 0xd6d2e1, false);
+        self.button(g, rect(w - 39, bar() + 7, 30, 30), Run(Utility(panel::TABS)), 0xe721, 12);
+    }
+    unsafe fn name(&mut self, g: &Canvas, dc: HDC, c: usize, y: i32, w: i32) {
+        let chip = self.strip.chips[c].clone();
+        let color = COLORS[chip.group.color as usize % 8];
+        let hot = self.add(inside(6, y, w - 12, NAME), Folder(chip.group.id));
+        if hot {
+            g.panel(rect(6, y + 1, w - 12, NAME - 3), 9, darkus::PANEL);
+        }
+        if slim() {
+            g.panel(rect(w / 2 - 12, y + 7, 24, 19), 7, color);
+            let n = chip.count.to_string();
+            text(dc, rect(w / 2 - 12, y + 7, 24, 18), &n, 12, 650, 0x15131c, true);
+            return;
+        }
+        let unnamed = chip.group.name.is_empty();
+        let name = if unnamed { format!("{} {}", chip.count, if chip.count == 1 { "tab" } else { "tabs" }) } else { chip.group.name };
+        let wide = (suggest::measure(dc, &name, 12, 650) + 18).min(w - 60);
+        g.panel(rect(12, y + 6, wide, 21), 7, color);
+        text(dc, rect(12 + 8, y + 6, wide - 12, 20), &name, 12, 650, 0x15131c, false);
+        // Points down while the tabs of the group show.
+        g.glyph(rect(w - 37, y + 2, 26, 29), if chip.group.folded { 0xe76c } else { 0xe70d }, 9, 0xbab4cb);
+    }
+    unsafe fn line(&mut self, g: &Canvas, dc: HDC, i: usize, y: i32, w: i32) {
+        let t = self.strip.tabs[i].clone();
+        let front = i == self.at;
+        let slim = slim();
+        let hovered = self.hover.is_some_and(|h| {
+            matches!(self.last.get(h), Some(Run(Select(n) | CloseAt(n)) | Sound(n)) if *n == i)
+        });
+        let cross = !slim && !t.pinned && (front || hovered);
+        let noisy = !slim && (t.playing || t.muted);
+        let used = if cross { 30 } else { 0 } + if noisy { 25 } else { 0 };
+        let hot = self.add(inside(6, y, w - 12 - used, TALL), Run(Select(i)));
+        let color = self.strip.chips.iter().find(|c| c.group.id == t.group).map(|c| COLORS[c.group.color as usize % 8]);
+        if front || hot || hovered {
+            g.panel(rect(6, y + 1, w - 12, TALL - 3), 9, if front { 0x302c3e } else { darkus::PANEL });
+        }
+        if let Some(c) = color {
+            g.panel(rect(2, y, 2, TALL), 0, c);
+        }
+        if front {
+            g.panel(rect(6, y + 11, 3, TALL - 23), 1, color.unwrap_or(accent()));
+        }
+        let left = if slim { w / 2 - 9 } else { 17 };
+        if !draw_icon(g, &t.host, left, y + 9) {
+            g.mark(left, y + 9, 18);
+        }
+        if slim {
+            if t.playing || t.muted {
+                g.panel(rect(left + 9, y + 17, 14, 14), 7, 0x302c3e);
+                g.glyph(rect(left + 9, y + 17, 14, 14), if t.muted { 0xe74f } else { 0xe767 }, 9, WHITE);
+            }
+            return;
+        }
+        let pin = if t.pinned { 22 } else { 0 };
+        let color = match (front, t.asleep) {
+            (true, _) => WHITE,
+            (_, true) => 0x8f899e,
+            _ => 0xc7c1d8,
+        };
+        text(dc, rect(44, y, (w - 58 - used - pin).max(1), TALL - 1), &t.name, 13, 500, color, false);
+        if t.pinned {
+            g.glyph(rect(w - 34 - used, y + 5, 22, 26), 0xe718, 11, 0x8f899e);
+        }
+        if noisy {
+            let x = w - if cross { 61 } else { 36 };
+            self.button(g, inside(x, y + 6, 24, 24), Sound(i), if t.muted { 0xe74f } else { 0xe767 }, 12);
+        }
+        if cross {
+            self.button(g, inside(w - 35, y + 6, 24, 24), Run(CloseAt(i)), 0xe711, 10);
         }
     }
     unsafe fn chip(&mut self, g: &Canvas, dc: HDC, c: usize, x: i32, wide: i32, end: i32) {
@@ -255,6 +435,12 @@ impl Screen {
 fn cut(x: i32, y: i32, w: i32, h: i32, end: i32) -> RECT {
     let (l, r) = (x.max(LEFT), (x + w).min(end));
     rect(l, y, (r - l).max(0), h)
+}
+// The part of a piece that shows between the ends of the list.
+fn inside(x: i32, y: i32, w: i32, h: i32) -> RECT {
+    let (start, room) = span();
+    let (t, b) = (y.max(start), (y + h).min(start + room));
+    rect(x, t, w, (b - t).max(0))
 }
 unsafe fn draw_icon(g: &Canvas, host: &str, x: i32, y: i32) -> bool {
     ICONS.with_borrow(|list| {
@@ -342,25 +528,35 @@ pub fn forget() {
 fn to(x: i32) -> i32 {
     x * 96 / SCALE.get()
 }
-pub fn press(x: i32, action: Option<Action>) {
+// The direction in which the tabs follow each other.
+fn along(x: i32, y: i32) -> i32 {
+    if upright() { y } else { x }
+}
+// The wheel moves the tabs while the pointer is over them.
+pub fn over(at: POINT) -> bool {
+    if upright() { at.x < px(side()) && at.y >= px(bar()) } else { at.y < px(40) }
+}
+pub fn press(at: POINT, action: Option<Action>) {
     let Some(Run(Select(i))) = action else { return };
-    let (w, _) = dimensions();
+    let x = along(at.x, at.y);
+    let start = span().0;
     SCREEN.with_borrow_mut(|s| {
-        let (list, _) = s.strip.places(w);
+        let (list, _) = s.strip.places();
         let Some((_, left, _)) = list.into_iter().find(|p| p.0 == Piece::Tab(i)) else { return };
         s.strip.drag = Some(Drag {
             key: s.strip.tabs[i].key,
             from: to(x),
-            grab: to(x) - (LEFT + left - s.strip.roll),
+            grab: to(x) - (start + left - s.strip.roll),
             mouse: to(x),
             moving: false,
         });
     });
     unsafe { SetCapture(hwnd()) };
 }
-pub fn moved(x: i32) -> bool {
+pub fn moved(x: i32, y: i32) -> bool {
     let Some(mut d) = SCREEN.with_borrow(|s| s.strip.drag) else { return false };
-    let (w, _) = dimensions();
+    let x = along(x, y);
+    let start = span().0;
     let begin = !d.moving && (to(x) - d.from).abs() > 6;
     d.mouse = to(x);
     d.moving |= begin;
@@ -376,11 +572,11 @@ pub fn moved(x: i32) -> bool {
     // Follow the pointer one place at a time.
     for _ in 0..60 {
         let (step, before) = SCREEN.with_borrow(|s| {
-            let (list, _) = s.strip.places(w);
+            let (list, _) = s.strip.places();
             let at = list.iter().position(|p| matches!(p.0, Piece::Tab(i) if s.strip.tabs[i].key == d.key));
             let Some(at) = at else { return (None, (0, 0)) };
             let Piece::Tab(i) = list[at].0 else { return (None, (0, 0)) };
-            let want = d.mouse - d.grab - LEFT + s.strip.roll - list[at].1;
+            let want = d.mouse - d.grab - start + s.strip.roll - list[at].1;
             let own = s.strip.tabs[i].group;
             // How far to go before the tab changes place with this neighbour.
             let far = |next: Option<usize>| match next.and_then(|n| list.get(n)) {
@@ -419,6 +615,36 @@ pub fn release() -> bool {
         redraw();
     }
     drag.is_some_and(|d| d.moving)
+}
+// ---- The edge between the list and the page
+pub fn on_edge(x: i32, y: i32) -> bool {
+    let wide = px(side());
+    wide > 0 && y >= px(bar()) && x >= wide - px(EDGE) && x < wide
+}
+pub fn press_edge(x: i32, y: i32) -> bool {
+    let on = on_edge(x, y);
+    if on {
+        PULL.set(true);
+        unsafe { SetCapture(hwnd()) };
+    }
+    on
+}
+pub fn moved_edge(x: i32) -> bool {
+    if PULL.get() {
+        let wide = fair(to(x));
+        if SIDE.replace(wide) != wide {
+            layout();
+        }
+    }
+    PULL.get()
+}
+pub fn release_edge() -> bool {
+    let was = PULL.replace(false);
+    if was {
+        unsafe { ReleaseCapture() };
+        store::put("tabs_width", SIDE.get() as i64);
+    }
+    was
 }
 pub fn wheel(delta: i32) {
     SCREEN.with_borrow_mut(|s| s.strip.roll -= delta * 2 / 3);
@@ -490,8 +716,10 @@ fn entries(i: usize) -> Vec<site::Entry> {
         Entry::Line,
         act("Close tab", 0xe711, true, Do::Close(k)),
         act("Close other tabs", 0, others, Do::Others(k)),
-        act("Close tabs to the right", 0, !last, Do::Right(k)),
+        act(if upright() { "Close tabs below" } else { "Close tabs to the right" }, 0, !last, Do::Right(k)),
         item("Reopen closed tab", 0xe7a7, "Ctrl+Shift+T", true, Pick::Reopen),
+        Entry::Line,
+        item(if upright() { "Show tabs at the top" } else { "Show tabs at the side" }, 0xe8a0, "", true, Pick::Tool(panel::TURN)),
     ]);
     out
 }
@@ -499,12 +727,12 @@ pub fn group(id: u32) -> Option<Chip> {
     SCREEN.with_borrow(|s| s.strip.chips.iter().find(|c| c.group.id == id).cloned())
 }
 // Where the name of a group is, to open its menu below it.
-pub fn chip_place(id: u32) -> i32 {
-    let (w, _) = dimensions();
+pub fn chip_place(id: u32) -> (i32, i32) {
     SCREEN.with_borrow(|s| {
-        let (list, _) = s.strip.places(w);
+        let (list, _) = s.strip.places();
         let x = list.iter().find(|p| matches!(p.0, Piece::Chip(c) if s.strip.chips[c].group.id == id));
-        LEFT + x.map_or(0, |p| p.1 - s.strip.roll)
+        let at = span().0 + x.map_or(0, |p| p.1 - s.strip.roll);
+        if upright() { (12, at + NAME) } else { (at, 42) }
     })
 }
 #[cfg(test)]
@@ -532,17 +760,29 @@ mod tests {
             ..Strip::default()
         }
     }
+    const ROOM: i32 = 1140 - LEFT - RIGHT;
+    #[test]
+    fn tabs_stand_in_a_list() {
+        let (list, all) = strip(12, 2, 4..6, false).arrange(600, true);
+        assert_eq!((list.len(), all, list[4].2), (13, 12 * TALL + NAME, NAME));
+        assert!(list.windows(2).all(|p| p[0].1 + p[0].2 == p[1].1));
+        let mut s = strip(40, 0, 0..0, false);
+        let (list, all) = s.arrange(600, true);
+        (s.at, s.reveal) = (39, true);
+        assert_eq!(s.settle(&list, all, 600), all - 600);
+        assert_eq!((fair(60), fair(200), fair(999)), (SLIM, 200, WIDEST));
+    }
     #[test]
     fn tabs_share_the_row() {
-        let (list, all) = strip(3, 0, 0..0, false).places(1140);
+        let (list, all) = strip(3, 0, 0..0, false).arrange(ROOM, false);
         assert_eq!((list.len(), all, list[0].2), (3, 3 * MOST, MOST));
-        let (list, all) = strip(12, 2, 4..6, false).places(1140);
+        let (list, all) = strip(12, 2, 4..6, false).arrange(ROOM, false);
         assert_eq!((list.len(), list[4].0, list[0].2), (13, Piece::Chip(0), PIN));
-        assert!(all <= 1140 - LEFT - RIGHT);
+        assert!(all <= ROOM);
         // Too many to show them all.
-        let (list, all) = strip(40, 0, 0..0, false).places(1140);
+        let (list, all) = strip(40, 0, 0..0, false).arrange(ROOM, false);
         assert_eq!((list[39].2, all), (LEAST, 40 * LEAST));
-        let (list, _) = strip(6, 0, 1..5, true).places(1140);
+        let (list, _) = strip(6, 0, 1..5, true).arrange(ROOM, false);
         assert_eq!(list.iter().map(|p| p.0).collect::<Vec<_>>(), [Piece::Tab(0), Piece::Chip(0), Piece::Tab(5)]);
     }
 }

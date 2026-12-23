@@ -2,6 +2,13 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.4.8
+
+- Translation: ViewZero can translate a page into your language, with 58 languages. The button is in the address bar. It happens on your PC, so no page text is sent anywhere. Each language is downloaded once.
+- Reading mode: The book button in the address bar, or F9, shows only the article. You can choose the text size and a dark, sepia or light page.
+- Vertical tabs: Show your tabs as a list at the left side. Turn it on in Appearance, or right-click a tab. Drag the edge of the list to change its width, down to only the icons.
+- Settings: Going from one settings page to another no longer flashes.
+
 ## 0.4.7
 
 - Fake addresses: A website could open another site in a new tab and replace it with a page of its own, while the address bar still showed the other site. The address bar now shows what is really open.

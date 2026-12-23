@@ -855,7 +855,7 @@ unsafe fn place(w: i32, h: i32) {
     // A page taller than the window needs room for its scroll bar.
     let w = if h > 600 { w + 17 } else { w };
     let (w, h) = (w.clamp(120, 800), h.clamp(60, 600));
-    let mut at = POINT { x: px((width - 140 - w).max(8)), y: px(BAR + 3) };
+    let mut at = POINT { x: px((row(width) - 140 - w).max(8)), y: px(bar() + 3) };
     ClientToScreen(hwnd(), &mut at);
     let mut screen = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
     if GetMonitorInfoW(MonitorFromWindow(hwnd(), MONITOR_DEFAULTTONEAREST), &mut screen) != 0 {

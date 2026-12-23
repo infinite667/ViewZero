@@ -131,7 +131,7 @@ pub fn place() {
                 ShowWindowAsync(win, SW_HIDE);
                 continue;
             }
-            let mut at = POINT { x: px(w - wide + EDGE), y: px(BAR + HEAD) };
+            let mut at = POINT { x: px(w - wide + EDGE), y: px(bar() + HEAD) };
             let mut end = RECT::default();
             GetClientRect(hwnd(), &mut end);
             let (x, y) = (at.x, at.y);
@@ -185,7 +185,7 @@ pub fn loose() {
         SetWindowRgn(t.win, null_mut(), 1);
         SetWindowLongPtrW(t.win, GWLP_HWNDPARENT, 0);
         SetWindowLongPtrW(t.win, GWL_STYLE, t.style | WS_VISIBLE as isize);
-        let mut at = POINT { x: px(60), y: px(BAR + 30) };
+        let mut at = POINT { x: px(60), y: px(bar() + 30) };
         ClientToScreen(hwnd(), &mut at);
         let flags = SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_ASYNCWINDOWPOS;
         SetWindowPos(t.win, null_mut(), at.x, at.y, px(900), px(600), flags);
@@ -197,7 +197,7 @@ pub fn loose() {
 pub fn on_edge(x: i32, y: i32) -> bool {
     let wide = width();
     let left = px(dimensions().0 - wide);
-    wide > 0 && y >= px(BAR) && x >= left && x < left + px(EDGE)
+    wide > 0 && y >= px(bar()) && x >= left && x < left + px(EDGE)
 }
 pub fn press(x: i32, y: i32) -> bool {
     let on = on_edge(x, y);
@@ -224,15 +224,15 @@ pub fn release() -> bool {
     was
 }
 impl Screen {
-    pub(super) unsafe fn tools(&mut self, g: &Canvas, dc: HDC, w: i32, h: i32) {
+    pub(super) unsafe fn dock(&mut self, g: &Canvas, dc: HDC, w: i32, h: i32) {
         let wide = width();
         if wide == 0 || self.home {
             return;
         }
         let x = w - wide;
-        g.panel(rect(x, BAR, wide, h - BAR), 0, PANEL);
-        text(dc, rect(x + 16, BAR, wide - 90, HEAD), "Developer tools", 13, 600, 0xd6d2e1, false);
-        self.button(g, rect(w - 70, BAR + 2, 30, 28), Action::Run(Utility(LOOSE)), 0xe8a7, 13);
-        self.button(g, rect(w - 37, BAR + 2, 30, 28), Action::Run(Utility(SHUT)), 0xe711, 12);
+        g.panel(rect(x, bar(), wide, h - bar()), 0, PANEL);
+        text(dc, rect(x + 16, bar(), wide - 90, HEAD), "Developer tools", 13, 600, 0xd6d2e1, false);
+        self.button(g, rect(w - 70, bar() + 2, 30, 28), Action::Run(Utility(LOOSE)), 0xe8a7, 13);
+        self.button(g, rect(w - 37, bar() + 2, 30, 28), Action::Run(Utility(SHUT)), 0xe711, 12);
     }
 }

@@ -1,4 +1,4 @@
-ViewZero 0.4.6
+ViewZero 0.4.8
 Copyright (c) 2026 Murat Mehmeti. All rights reserved. Free to use. The source code is public to read, but not to reuse.
 https://github.com/infinite667/ViewZero/blob/main/LICENSE
 https://github.com/infinite667/ViewZero
@@ -25,6 +25,19 @@ adds that list to the end of this file.
 Saved passwords use argon2 0.6 by the RustCrypto Developers, unmodified.
 Apache License 2.0 https://www.apache.org/licenses/LICENSE-2.0
 https://github.com/RustCrypto/password-hashes
+
+Translation uses the Bergamot translator and language models by Mozilla and the Bergamot project.
+assets/mozilla/bergamot-translator.js is an unmodified part of it. The engine and the models are
+downloaded from Mozilla when they are first used.
+Mozilla Public License 2.0 https://mozilla.org/MPL/2.0/
+https://github.com/mozilla/translations
+
+Reading mode uses Readability by Arc90 Inc and Mozilla, unmodified, in assets/mozilla.
+Apache License 2.0 https://www.apache.org/licenses/LICENSE-2.0
+https://github.com/mozilla/readability
+
+Language files are unpacked with ruzstd 0.9 by Moritz Borcherding, unmodified.
+MIT License https://github.com/KillingSpark/zstd-rs/blob/master/LICENSE
 
 On Windows, ViewZero uses Microsoft Edge WebView2, distributed by Microsoft. Setup downloads
 the Microsoft Evergreen bootstrapper when WebView2 is missing. https://developer.microsoft.com/microsoft-edge/webview2/

@@ -356,7 +356,8 @@ pub fn tell(message: &str) {
     unsafe {
         let mut r = RECT::default();
         GetClientRect(hwnd(), &mut r);
-        let mut at = POINT { x: 0, y: px(BAR) };
+        let mut at = POINT { x: px(strip::side()), y: px(bar()) };
+        r.right -= at.x;
         ClientToScreen(hwnd(), &mut at);
         r.left += at.x;
         r.right += at.x;
@@ -686,7 +687,12 @@ fn page_tools(out: &mut Vec<Entry>) {
     }
     let saved = !private() && store::contains("bookmarks", &url);
     let bookmark = if saved { "Remove bookmark" } else { "Bookmark this page" };
+    let shown = reader::button() == Some(true);
+    let changed = translate::state() != translate::State::Idle;
+    let to = format!("Translate to {}", translate::name(&translate::mine()));
     for (label, key, icon, tool) in [
+        (if shown { "Close reading mode" } else { "Reading mode" }, "F9", 0xe736, reader::READ),
+        (if changed { "Show original" } else { to.as_str() }, "", 0xe8c1, TRANSLATE_NOW),
         (bookmark, "Ctrl+D", if saved { 0xe735 } else { 0xe734 }, 68),
         ("View page source", "Ctrl+U", 0xe943, VIEW_SOURCE),
         ("Open console", "Ctrl+Shift+J", 0xe756, CONSOLE),
@@ -733,7 +739,8 @@ pub fn open_menu() {
     let menu = MENU.with_borrow(|m| m.as_ref().map(|m| (m.entries.clone(), m.at)));
     if let Some((entries, mut at)) = menu {
         if !full() {
-            at.y += px(BAR);
+            at.x += px(strip::side());
+            at.y += px(bar());
         }
         unsafe {
             ClientToScreen(hwnd(), &mut at);
@@ -755,6 +762,7 @@ pub fn close_menu(command: Option<i32>) {
 }
 pub const VIEW_SOURCE: u32 = 21;
 pub const CONSOLE: u32 = 22;
+pub const TRANSLATE_NOW: u32 = 23;
 pub fn view_source() {
     let url = actions::address();
     if allowed(&url) {

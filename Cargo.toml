@@ -1,6 +1,6 @@
 [package]
 name = "viewzero"
-version = "0.4.7"
+version = "0.4.8"
 authors = ["Murat Mehmeti"]
 edition = "2021"
 license-file = "LICENSE"
@@ -21,7 +21,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_GdiPlus", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_System_Registry", "Win32_System_Com", "Win32_System_LibraryLoader",
     "Win32_UI_WindowsAndMessaging", "Win32_UI_Controls", "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse", "Win32_Networking_WinHttp",
-    "Win32_UI_Controls_Dialogs", "Win32_System_Threading","Win32_System_ProcessStatus","Win32_System_SystemInformation","Win32_System_Time","Win32_UI_Accessibility","Win32_System_DataExchange","Win32_System_Memory","Win32_System_RemoteDesktop","Win32_Security_Cryptography","Win32_Storage_Compression"
+    "Win32_UI_Controls_Dialogs", "Win32_System_Threading","Win32_System_ProcessStatus","Win32_System_SystemInformation","Win32_System_Time","Win32_UI_Accessibility","Win32_System_DataExchange","Win32_System_Memory","Win32_System_RemoteDesktop","Win32_Security_Cryptography","Win32_Storage_Compression","Win32_Globalization"
 ] }
 windows = { version = "0.62", features = [
     "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Security",
@@ -34,6 +34,8 @@ windows-core = "0.62"
 webview2-com = "0.39.1"
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
 zeroize = "1"
+# Unpacks the language files for translation.
+ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

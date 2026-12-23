@@ -27,6 +27,9 @@ pub enum Page {
     SiteSettings,
     // The name and colour of a tab group.
     TabGroup,
+    // The menu below the translation button, and its settings.
+    Translate,
+    Languages,
     // The list behind the key, and the question after a sign-in.
     Logins,
     SaveLogin,
@@ -47,7 +50,7 @@ pub enum Page {
     About,
     Tabs,
 }
-const NAV: [(Page, u16, &str, &str); 13] = [
+const NAV: [(Page, u16, &str, &str); 14] = [
     (
         Appearance,
         0xe771,
@@ -82,6 +85,7 @@ const NAV: [(Page, u16, &str, &str); 13] = [
     (History, 0xe81c, "History", "Recently visited pages"),
     (Bookmarks, 0xe734, "Bookmarks", "Saved sites"),
     (Passwords, 0xe8d7, "Vault", "Your passwords, encrypted on this PC"),
+    (Languages, 0xe8c1, "Translation", "Translated on this PC. No page text is sent anywhere"),
     (Profiles, 0xe77b, "Profiles", "Separate browsing, stored only on this PC"),
     (Tabs, 0xe8a9, "Open tabs", "Switch between pages"),
     (Keys, 0xe765, "Shortcuts", "Keyboard controls"),
@@ -94,7 +98,11 @@ mod people;
 pub const KEY: u32 = 203;
 pub const VAULT: u32 = 206;
 pub const PROFILES: u32 = 207;
-const AUTHOR: &str = "https://github.com/infinite667";
+// The people on the About page, from the right: their page and their picture.
+const PEOPLE: [(&str, &[u8]); 2] = [
+    ("https://github.com/sara-neziri-dev", include_bytes!("../assets/sara.jpg")),
+    ("https://github.com/infinite667", include_bytes!("../assets/author.jpg")),
+];
 #[derive(Clone)]
 enum Click {
     Hide,
@@ -130,6 +138,9 @@ enum Click {
     ExtRemove(String),
     ExtUpdate,
     News,
+    Language(&'static str),
+    Translate(bool),
+    LanguageOff(String),
     SiteTab(u8),
     SiteOpen(Option<String>),
     SiteSet(&'static str, permit::Choice),
@@ -177,6 +188,8 @@ thread_local! {static UI:RefCell<Panel>=RefCell::default();}
 pub const ADD: u32 = 200;
 pub const SITE: u32 = 201;
 pub const TABS: u32 = 202;
+// Moves the tabs from the top to the side, or back.
+pub const TURN: u32 = 208;
 fn current() -> HWND {
     UI.with_borrow(|s| s.win)
 }
@@ -254,7 +267,7 @@ pub fn ask_extension() {
         let (w, _) = dimensions();
         let mut at = POINT {
             x: px((w - 460) / 2),
-            y: px(BAR + 24),
+            y: px(bar() + 24),
         };
         ClientToScreen(hwnd(), &mut at);
         let rows = e.access.len().min(8) as i32 + (!e.added.is_empty()) as i32;
@@ -361,7 +374,8 @@ pub fn group(id: u32) {
     unsafe {
         hide();
         let (w, _) = dimensions();
-        let mut at = POINT { x: px(strip::chip_place(id).clamp(4, (w - 312).max(4))), y: px(42) };
+        let (x, y) = strip::chip_place(id);
+        let mut at = POINT { x: px(x.clamp(4, (w - 312).max(4))), y: px(y) };
         ClientToScreen(hwnd(), &mut at);
         show(TabGroup, at, px(304), px(274), vec![]);
         UI.with_borrow_mut(|s| s.group = id);
@@ -376,15 +390,20 @@ pub fn open_import(what: u8) {
     unsafe {
         hide();
         let (w, h) = dimensions();
-        let mut at = POINT { x: px((w - 460) / 2), y: px(BAR + 14) };
+        let mut at = POINT { x: px((w - 460) / 2), y: px(bar() + 14) };
         ClientToScreen(hwnd(), &mut at);
         let rows = import::menu().sources.len().clamp(1, 5) as i32;
-        show(Import, at, px(460), px((IMPORT.0 + rows * 42 + 12 + IMPORT.1).min(h - BAR - 28)), vec![]);
+        show(Import, at, px(460), px((IMPORT.0 + rows * 42 + 12 + IMPORT.1).min(h - bar() - 28)), vec![]);
     }
 }
 const IMPORT: (i32, i32) = (60, 206);
 pub fn refresh_import() {
     if UI.with_borrow(|s| s.page == Import) {
+        refresh();
+    }
+}
+pub fn refresh_translate() {
+    if UI.with_borrow(|s| matches!(s.page, Translate | Languages)) {
         refresh();
     }
 }
@@ -409,6 +428,7 @@ fn tall(p: Page, tab: u8) -> Option<i32> {
         }
         Logins | SaveLogin | SignIn => passwords::height(p),
         Site => [205, 218, 196, 346][tab as usize % 4],
+        Translate => if tab > 0 { 420 } else { 244 },
         _ => return None,
     })
 }
@@ -432,7 +452,7 @@ fn fit() {
     let (_, h) = dimensions();
     let (page, tab) = UI.with_borrow(|s| (s.page, s.tab));
     let Some(tall) = tall(page, tab) else { return };
-    let height = (h - BAR - 12).min(tall);
+    let height = (h - bar() - 12).min(tall);
     unsafe {
         let mut r = RECT::default();
         GetClientRect(current(), &mut r);
@@ -449,11 +469,11 @@ fn clear_data() {
         let (w, _) = dimensions();
         let mut at = POINT {
             x: px((w - 512) / 2),
-            y: px(BAR + 14),
+            y: px(bar() + 14),
         };
         ClientToScreen(hwnd(), &mut at);
         // In a small window the middle of the menu scrolls.
-        let height = px(CLEAR_HEIGHT.min(dimensions().1 - BAR - 28));
+        let height = px(CLEAR_HEIGHT.min(dimensions().1 - bar() - 28));
         show(ClearData, at, px(512), height, vec![]);
     }
 }
@@ -474,7 +494,7 @@ pub fn ask_torrent() {
         let (w, _) = dimensions();
         let mut at = POINT {
             x: px((w - 460) / 2),
-            y: px(BAR + 24),
+            y: px(bar() + 24),
         };
         ClientToScreen(hwnd(), &mut at);
         show(Torrent, at, px(460), px(216), vec![]);
@@ -493,22 +513,46 @@ pub fn open(p: Page) {
         update::check(false);
     }
     unsafe {
-        hide();
+        let stay = settings(p) && UI.with_borrow(|s| !s.win.is_null() && settings(s.page));
+        if !stay {
+            hide();
+        }
         let (w, h) = dimensions();
         let (pw, mut ph) = match p {
             Menu => (322, 0),
             Shield | Extensions => (394, 0),
             Site => (330, 0),
+            Translate => (330, 0),
             Logins | SaveLogin | SignIn => (354, 0),
-            _ => (w - 24, h - BAR - 18),
+            _ => (w - 24, h - bar() - 18),
         };
         // These are as tall as what they show. In a small window they scroll.
         if let Some(tall) = tall(p, 0) {
-            ph = tall.min(h - BAR - 12);
+            ph = tall.min(h - bar() - 12);
         }
-        show(p, corner(p, pw), px(pw), px(ph), vec![]);
+        if stay {
+            turn(p);
+        } else {
+            show(p, corner(p, pw), px(pw), px(ph), vec![]);
+        }
         passwords::reload();
+        if stay {
+            UpdateWindow(current());
+        }
     }
+}
+// The pages with the list at the left. They share one window.
+fn settings(p: Page) -> bool {
+    p == SiteSettings || NAV.iter().any(|n| n.0 == p)
+}
+// Shows another page in the open window. A new window would flash.
+unsafe fn turn(p: Page) {
+    let win = current();
+    drop_fields();
+    UI.replace(Panel { page: p, win, items: items(p), stamp: Some(Instant::now()), ..Default::default() });
+    SetFocus(win);
+    place();
+    refresh();
 }
 // Below the button that the menu belongs to.
 unsafe fn corner(p: Page, pw: i32) -> POINT {
@@ -516,12 +560,15 @@ unsafe fn corner(p: Page, pw: i32) -> POINT {
     let (x, width) = address_box(w);
     let left = match p {
         Shield => x + width - pw,
-        Extensions => (w - 173 - pw).max(8),
+        Extensions => (row(w) - 173 - pw).max(8),
         Logins | SaveLogin => (x + width - pw).max(8),
         Site => x,
+        Translate => (x + width - pw).max(8),
+        // The last button of the row.
+        Menu => (row(w) - pw - 10).max(8),
         _ => w - pw - 10,
     };
-    let mut at = POINT { x: px(left), y: px(BAR + 3) };
+    let mut at = POINT { x: px(left), y: px(bar() + 3) };
     ClientToScreen(hwnd(), &mut at);
     at
 }
@@ -542,8 +589,8 @@ unsafe fn notes_place(old: i64) -> (POINT, i32, i32) {
     let dc = GetDC(hwnd());
     let tall = NOTES.0 + notes_text(dc, old, 26, 0, 520 - 52, false) + NOTES.1;
     ReleaseDC(hwnd(), dc);
-    let tall = tall.min(h - BAR - 28).min(560);
-    let mut at = POINT { x: px((w - 520) / 2), y: px(BAR + (h - BAR - tall) / 3) };
+    let tall = tall.min(h - bar() - 28).min(560);
+    let mut at = POINT { x: px((w - 520) / 2), y: px(bar() + (h - bar() - tall) / 3) };
     ClientToScreen(hwnd(), &mut at);
     (at, px(520), px(tall))
 }
@@ -596,6 +643,31 @@ unsafe fn notes_text(dc: HDC, old: i64, x: i32, top: i32, w: i32, draw: bool) ->
     }
     y - top
 }
+unsafe fn round(win: HWND, w: i32, h: i32) {
+    let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, px(23), px(23));
+    if SetWindowRgn(win, region, 1) == 0 {
+        DeleteObject(region);
+    }
+}
+// Fits the settings below the toolbar, which vertical tabs make lower.
+unsafe fn place() {
+    let (w, h) = dimensions();
+    let at = corner(Appearance, w - 24);
+    let (w, h) = (px(w - 24), px(h - bar() - 18));
+    let win = current();
+    let mut r = RECT::default();
+    GetWindowRect(win, &mut r);
+    if (r.left, r.top, r.right - r.left, r.bottom - r.top) == (at.x, at.y, w, h) {
+        return;
+    }
+    SetWindowPos(win, null_mut(), at.x, at.y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    // Only Windows 10 has a region here.
+    let old = CreateRectRgn(0, 0, 0, 0);
+    if GetWindowRgn(win, old) != 0 {
+        round(win, w, h);
+    }
+    DeleteObject(old);
+}
 unsafe fn show(p: Page, pos: POINT, w: i32, h: i32, entries: Vec<site::Entry>) {
         let win = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -630,10 +702,7 @@ unsafe fn show(p: Page, pos: POINT, w: i32, h: i32, entries: Vec<site::Entry>) {
         // Windows 11 draws smooth corners. A region would cut them into steps, so only
         // Windows 10 gets one.
         if !smooth {
-            let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, px(23), px(23));
-            if SetWindowRgn(win, region, 0) == 0 {
-                DeleteObject(region);
-            }
+            round(win, w, h);
         }
         if matches!(p, SaveLogin | SignIn) {
             // The person may be typing in the page already.
@@ -661,6 +730,7 @@ pub fn tool(key: u32) {
         83 => api::screenshot(),
         89 => open(Extensions),
         TABS => open(Tabs),
+        TURN => click(Click::Toggle("vertical")),
         KEY => open(Logins),
         VAULT => passwords::act(passwords::Act::Manage),
         PROFILES => open(Profiles),
@@ -674,6 +744,19 @@ pub fn tool(key: u32) {
             if let Some(id) = extension::offered(&api::address()) {
                 extension::fetch(vec![id], false);
                 open(Extensions);
+            }
+        }
+        reader::READ => reader::toggle(),
+        reader::TRANSLATE => open(Translate),
+        site::TRANSLATE_NOW => {
+            // Without a known language, or before the first download, the person decides.
+            let (from, to) = translate::pair();
+            if translate::state() != translate::State::Idle {
+                translate::stop();
+            } else if !from.is_empty() && from != to && translate::have(&from, &to) {
+                translate::start();
+            } else {
+                open(Translate);
             }
         }
         69 => record::toggle(),
@@ -754,7 +837,11 @@ fn click(c: Click) {
                 store::forget_session();
             }
             SCREEN.with_borrow_mut(|s| s.options());
-            redraw();
+            layout();
+            if key == "vertical" && UI.with_borrow(|s| !s.win.is_null() && settings(s.page)) {
+                unsafe { place() };
+                refresh();
+            }
             if key == "updates" && store::pref(key) {
                 lists::start(false);
             }
@@ -763,6 +850,28 @@ fn click(c: Click) {
                 InvalidateRect(SEARCH.get(), null(), 1);
             }
         }
+        Click::Translate(on) => {
+            if on {
+                translate::start();
+            } else {
+                translate::stop();
+            }
+            refresh();
+        }
+        Click::Language(code) => {
+            let tab = UI.with_borrow_mut(|s| {
+                s.scroll = 0;
+                std::mem::take(&mut s.tab)
+            });
+            if tab == 1 {
+                translate::pick(code);
+            } else {
+                translate::choose(code);
+            }
+            fit();
+            layout();
+        }
+        Click::LanguageOff(pair) => translate::remove(&pair),
         Click::SiteTab(n) => {
             UI.with_borrow_mut(|s| {
                 s.tab = n;
@@ -1248,6 +1357,7 @@ impl Panel {
             NewExtension => d.new_extension(),
             Notes => d.notes(),
             Site => d.site(),
+            Translate => d.translate(),
             Import => d.import(),
             TabGroup => d.tab_group(),
             Logins => d.logins(),
@@ -2028,6 +2138,62 @@ impl Draw<'_> {
             }
         }
     }
+    unsafe fn languages(&mut self, chosen: &str) {
+        for (code, name) in translate::LANGUAGES {
+            self.entry(if code == chosen { 0xe73e } else { 0 }, name, 0, Click::Language(code));
+        }
+    }
+    unsafe fn translate(&mut self) {
+        use translate::State::*;
+        let (x, w, tab) = (self.x, self.w, self.s.tab);
+        let (from, to) = translate::pair();
+        if tab > 0 {
+            let top = self.y;
+            self.y += 46;
+            self.clip = Some((px(54), px(self.h)));
+            self.languages(if tab == 1 { &from } else { &to });
+            let end = self.y;
+            self.frame(54, 0);
+            let _ = top;
+            self.button_icon(rect(x, 12, 32, 32), 0xe72b, Click::SiteTab(0));
+            let title = if tab == 1 { "The page is in" } else { "Translate to" };
+            text(self.dc, rect(x + 40, 12, w - 80, 31), title, 16, 650, WHITE, false);
+            self.y = end;
+            return;
+        }
+        let state = translate::state();
+        text(self.dc, rect(x + 6, self.y, w - 46, 34), "Translate this page", 17, 650, WHITE, false);
+        self.button_icon(rect(x + w - 32, self.y, 32, 32), 0xe711, Click::Hide);
+        self.y += 40;
+        self.separator();
+        let name = |code: &str| if code.is_empty() { "Choose a language" } else { translate::name(code) };
+        self.entry(0xe8a5, &format!("From   {}", name(&from)), 0xe76c, Click::SiteTab(1));
+        self.entry(0xe8c1, &format!("To   {}", name(&to)), 0xe76c, Click::SiteTab(2));
+        self.y += 6;
+        let ready = !from.is_empty() && from != to;
+        let note = match &state {
+            Idle if !ready => "Choose two different languages.".into(),
+            Idle if translate::have(&from, &to) => "Works without the internet. The text stays on this PC.".into(),
+            Idle => "Each language is downloaded once from Mozilla, about 15 to 60 MB. The text stays on this PC.".into(),
+            Getting(n) => format!("Downloading the language, {n}%. This is needed only once."),
+            Loading => "Starting the translation…".into(),
+            Working => "Translating. What you see comes first.".into(),
+            Done => "This page is translated. A computer did it, so check what matters.".into(),
+            Failed(why) => (*why).to_string(),
+        };
+        wrapped(self.dc, x + 6, self.y, w - 12, &note, (13, 400, MUTED), true);
+        self.y += 42;
+        let half = (w - 8) / 2;
+        let on = !matches!(state, Idle | Failed(_));
+        if on {
+            self.button(rect(x, self.y, w, 34), "Show original", Click::Translate(false), true);
+        } else {
+            self.button(rect(x, self.y, half, 34), "Settings", Click::Page(Languages), false);
+            let action = if ready { Click::Translate(true) } else { Click::SiteTab(1) };
+            self.button(rect(x + half + 8, self.y, half, 34), if ready { "Translate" } else { "Choose" }, action, true);
+        }
+        self.y += 34;
+    }
     unsafe fn button_icon(&mut self, r: RECT, icon: u16, c: Click) {
         if self.hit(r, c) {
             self.g.panel(r, 8, 0x383246);
@@ -2232,13 +2398,12 @@ impl Draw<'_> {
             );
         }
         if self.s.page == About {
-            let hot = self.hit(rect(x + w - 80, y + 10, 66, 66), Click::Visit(AUTHOR.into()));
-            let ring = if hot { WHITE } else { 0x66ffffff };
-            self.g.panel(rect(x + w - 80, y + 10, 66, 66), 33, ring);
-            self.g.portrait(
-                rect(x + w - 77, y + 13, 60, 60),
-                include_bytes!("../assets/author.jpg"),
-            );
+            for (i, (page, photo)) in PEOPLE.iter().enumerate() {
+                let left = x + w - 80 - 76 * i as i32;
+                let hot = self.hit(rect(left, y + 10, 66, 66), Click::Visit((*page).into()));
+                self.g.panel(rect(left, y + 10, 66, 66), 33, if hot { WHITE } else { 0x66ffffff });
+                self.g.portrait(rect(left + 3, y + 13, 60, 60), photo);
+            }
         } else {
             self.g.glyph(rect(x + w - 82, y, 70, 87), *icon, 32, WHITE);
         }
@@ -2296,6 +2461,12 @@ impl Draw<'_> {
                     );
                 }
                 self.y += 164;
+                self.caption("Window");
+                self.toggle(
+                    "vertical",
+                    "Vertical tabs",
+                    "Show the tabs as a list at the left side.",
+                );
                 self.caption("New tab");
                 self.toggle(
                     "wallpaper",
@@ -2317,6 +2488,30 @@ impl Draw<'_> {
                     "Site shortcuts",
                     "Show quick links below the search field.",
                 );
+            }
+            Languages if self.s.tab == 2 => self.languages(&translate::mine()),
+            Languages => {
+                self.option(
+                    "Your language",
+                    "Pages in other languages can be translated to this one.",
+                    translate::name(&translate::mine()),
+                    Click::SiteTab(2),
+                    false,
+                );
+                self.toggle(
+                    "translate",
+                    "Offer to translate",
+                    "Show a button in the address bar on pages in another language.",
+                );
+                self.caption("Languages on this PC");
+                let list = translate::installed();
+                if list.is_empty() {
+                    self.info("None yet. A language is downloaded when you translate from it for the first time.");
+                }
+                for (pair, name, size) in list {
+                    let about = format!("{} MB, from Mozilla", (size >> 20).max(1));
+                    self.option(&name, &about, "Remove", Click::LanguageOff(pair), false);
+                }
             }
             Performance => {
                 self.option(
@@ -2492,6 +2687,7 @@ impl Draw<'_> {
                     "Ctrl+W     Close tab",
                     "Ctrl+Shift+T     Reopen closed tab",
                     "F11     Full screen",
+                    "F9     Reading mode",
                     "Ctrl+Tab     Next tab",
                     "Ctrl+Shift+N     Private window",
                     "Ctrl+D     Bookmark this page",
@@ -2515,7 +2711,7 @@ impl Draw<'_> {
                 self.caption(concat!(
                     "ViewZero ",
                     env!("CARGO_PKG_VERSION"),
-                    "   ·   Made by Murat Mehmeti"
+                    "   ·   Made by Murat Mehmeti with Sara Neziri"
                 ));
                 self.version();
                 self.option(

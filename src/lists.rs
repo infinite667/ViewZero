@@ -23,7 +23,7 @@ static RULES: OnceLock<RwLock<Rules>> = OnceLock::new();
 static CHECKING: AtomicBool = AtomicBool::new(false);
 static STATUS: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new("Bundled lists".into()));
 // Windows ships this decoder, so the download carries smaller data and no extra code.
-fn unpack(data: &[u8]) -> Option<Vec<u8>> {
+pub fn unpack(data: &[u8]) -> Option<Vec<u8>> {
     use windows_sys::Win32::Storage::Compression::*;
     unsafe {
         let mut h = Default::default();

@@ -83,6 +83,9 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Private and Guest Windows | Keep no history. A guest window also shows nothing of yours |
 | Screenshots | Saves the page as a picture |
 | Page Recording | Records the page as a video |
+| Translation | Translates pages into your language on your own PC. No text is sent anywhere |
+| Reading Mode | Shows only the article, with your text size and colours |
+| Vertical Tabs | Shows the tabs as a list at the side instead of at the top |
 | Sleeping Tabs | Frees memory from tabs you do not use |
 | Bookmarks and History | Kept on your PC only, encrypted on Windows |
 
@@ -106,6 +109,8 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Passwords | ✓ | | |
 | Tab groups | ✓ | | |
 | Import from other browsers | ✓ | | |
+| Translation and reading mode | ✓ | | |
+| Vertical tabs | ✓ | | |
 | Extensions | ✓ | | |
 | Torrents | ✓ | | |
 | Updates inside the browser | ✓ | | |
@@ -122,7 +127,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 
 All files are on the [releases page](https://github.com/infinite667/ViewZero/releases/latest). `SHA256SUMS.txt` lists their checksums.
 
-ViewZero is not signed yet:
+ViewZero is not signed:
 
 - **Windows** may show a SmartScreen warning.
 - **macOS** blocks the first start. Allow it under System Settings, Privacy & Security, Open Anyway.
@@ -178,6 +183,7 @@ These are for Windows.
 | Bookmark this page | Ctrl+D |
 | Screenshot, start or stop recording | Ctrl+Shift+S, Ctrl+Shift+E |
 | Find, print, full screen | Ctrl+F, Ctrl+P, F11 |
+| Reading mode | F9 |
 | Page source, console, developer tools | Ctrl+U, Ctrl+Shift+J, F12 |
 | Settings, clear browsing data | Ctrl+comma, Ctrl+Shift+Delete |
 
@@ -199,6 +205,7 @@ These are for Windows.
 - ViewZero has no account and sends no data about you to its developer.
 - Searches you type in the address bar go to your search engine to get suggestions. Addresses do not, and private windows never send any. Turn it off in Privacy.
 - History and bookmarks stay on your PC. On Windows they are encrypted for your account, so another account or a copy of the files cannot read them. A program that runs in your own account could. On Linux and macOS they are not encrypted.
+- Translation runs on your PC. Mozilla's server sees which languages you download, but never a page or its address.
 - Profiles exist only on your PC. There is no sync.
 - ViewZero for Windows remembers what each site may use, and you can change it at the left end of the address. On Linux and macOS, permissions last until the window closes.
 - An update installs only after you agree, and only if the file matches the checksum on GitHub.
@@ -211,7 +218,8 @@ These are for Windows.
 - ViewZero is an early version. For sensitive work, use a browser with a longer record.
 - Some ads can still appear, above all those that come from the site itself.
 - The Linux and macOS versions have fewer features and do not update themselves.
-- The files are not signed yet.
+- The files are not signed.
+- A translation is made by a computer and can be wrong. Check important text in the original.
 
 ---
 
