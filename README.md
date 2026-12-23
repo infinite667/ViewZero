@@ -55,7 +55,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Type | Web browser |
 | Programming Language | Rust |
 | Platforms | Windows, Linux, macOS |
-| Setup Size | 6.3 MB on Windows |
+| Setup Size | 6.4 MB on Windows |
 | Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules |
 | Updates | From GitHub, after asking you (Windows) |
 | Licence | Source available |
@@ -198,7 +198,7 @@ These are for Windows.
 - ViewZero has no account and sends no data about you to its developer.
 - Searches you type in the address bar go to your search engine to get suggestions. Addresses do not, and private windows never send any. Turn it off in Privacy.
 - History and bookmarks stay on your PC. They are not encrypted.
-- Permissions last until the window closes.
+- ViewZero for Windows remembers what each site may use, and you can change it at the left end of the address. On Linux and macOS, permissions last until the window closes.
 - An update installs only after you agree, and only if the file matches the checksum on GitHub.
 - A torrent never overwrites your files, and unsafe file names are refused.
 
