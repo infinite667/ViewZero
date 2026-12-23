@@ -119,6 +119,12 @@ fn private_and_filtering() {
         .unwrap();
         let env = wait_with_pump(rx).unwrap().unwrap();
         let normal = page(&env, false);
+        // What ViewZero does in a page must not look like a click, or the page could open tabs.
+        let (tx, rx) = channel();
+        login::evaluate(&normal.web, "navigator.userActivation.hasBeenActive", move |v| {
+            let _ = tx.send(v);
+        });
+        assert_eq!(wait_with_pump(rx).unwrap(), false);
         assert_eq!(
             script(&normal, "document.cookie='mode=regular'; document.cookie"),
             "\"mode=regular\""

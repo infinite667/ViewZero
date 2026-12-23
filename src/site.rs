@@ -374,21 +374,17 @@ pub fn end_notice() {
     }
 }
 // Goes to the link under the mouse, because the page cancelled the click on it.
-unsafe fn follow(web: &ICoreWebView2, shield: &Rc<Shield>) -> WinResult<()> {
+fn follow(web: &ICoreWebView2, shield: &Rc<Shield>) {
     let (target, shield) = (web.clone(), shield.clone());
-    web.ExecuteScript(
-        windows::core::w!("(document.querySelector('a[href]:hover')||{}).href||''"),
-        &ExecuteScriptCompletedHandler::create(Box::new(move |_, result| {
-            let url: String = serde_json::from_str(&result).unwrap_or_default();
-            if torrent::magnet(&url) {
-                torrent::offer(&url);
-            } else if allowed(&url) && !crate::rules::copy_of(&shield.address(), &url) {
-                shield.wanted.replace(url.clone());
-                target.Navigate(PCWSTR(wide(&url).as_ptr()))?;
-            }
-            Ok(())
-        })),
-    )
+    login::evaluate(web, "(document.querySelector('a[href]:hover')||{}).href||''", move |result| {
+        let url = result.as_str().unwrap_or_default().to_owned();
+        if torrent::magnet(&url) {
+            torrent::offer(&url);
+        } else if allowed(&url) && !crate::rules::copy_of(&shield.address(), &url) {
+            shield.wanted.replace(url.clone());
+            let _ = unsafe { target.Navigate(PCWSTR(wide(&url).as_ptr())) };
+        }
+    });
 }
 pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinResult<()> {
     let mut token = 0;
@@ -436,7 +432,7 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
                 if crate::rules::copy_of(&from, &url) {
                     shield.note(&url, "popup");
                     PostMessageW(hwnd(), BLOCKED, 0, 0);
-                    follow(&web, &shield)?;
+                    follow(&web, &shield);
                     return a.SetHandled(true);
                 }
             }

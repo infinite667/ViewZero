@@ -131,6 +131,19 @@ fn json(file: &Path) -> Option<Value> {
     let text = std::fs::read_to_string(file).ok()?;
     serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
 }
+// Chrome allows one to four numbers with dots. The maker of an extension writes this text, and it
+// becomes the name of a folder.
+fn proper(version: &str) -> bool {
+    let parts: Vec<_> = version.split('.').collect();
+    parts.len() <= 4 && parts.iter().all(|p| (1..=9).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+}
+// Where a version is kept. Never outside the folder of its extension, whatever its name is.
+fn home(base: &Path, id: &str, version: &str) -> Option<PathBuf> {
+    use std::path::Component::Normal;
+    let mut parts = Path::new(version).components();
+    let one = matches!((parts.next(), parts.next()), (Some(Normal(n)), None) if n == version);
+    (valid(id) && one && !version.contains(':')).then(|| base.join(id).join(version))
+}
 fn describe(id: &str, dir: &Path) -> Option<Extension> {
     let m = json(&dir.join("manifest.json"))?;
     let inside = |v: &Value| v.as_str().map(|s| s.trim_start_matches('/').to_owned());
@@ -401,10 +414,13 @@ fn unpack(data: &[u8], id: &str, base: &Path) -> std::result::Result<Extension, 
         std::fs::write(&file, m.to_string()).ok()?;
         describe(id, &dir)
     };
-    step().ok_or_else(|| {
-        let _ = std::fs::remove_dir_all(&dir);
-        "It could not be unpacked."
-    })
+    let problem = match step() {
+        Some(e) if proper(&e.version) => return Ok(e),
+        Some(_) => "This extension is damaged, so it was not added.",
+        None => "It could not be unpacked.",
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    Err(problem)
 }
 fn engine_version() -> String {
     let mut v = PWSTR::null();
@@ -573,7 +589,11 @@ pub fn accept() {
     let Some(mut e) = ASKED.with_borrow_mut(|a| (!a.is_empty()).then(|| a.remove(0))) else {
         return;
     };
-    let place = folder().join(&e.id).join(&e.version);
+    let Some(place) = home(&folder(), &e.id, &e.version) else {
+        let _ = std::fs::remove_dir_all(&e.folder);
+        NOTE.set("This extension is damaged, so it was not added.".into());
+        return;
+    };
     let _ = std::fs::remove_dir_all(&place);
     let moved = std::fs::create_dir_all(folder().join(&e.id))
         .and_then(|_| std::fs::rename(&e.folder, &place));
@@ -975,6 +995,25 @@ fn visit(url: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // A version such as "..\\..\\Documents" once made accept() delete that folder.
+    #[test]
+    fn a_version_stays_in_its_folder() {
+        let (base, id) = (Path::new("C:\\Data\\Extensions"), "a".repeat(32));
+        for good in ["1", "1.2.10", "0.0.0.1", "2026.1223.7.65535"] {
+            assert!(proper(good), "{good}");
+            assert_eq!(home(base, &id, good), Some(base.join(&id).join(good)));
+        }
+        for bad in [
+            "", ".", "..", "../x", "..\\..\\x", "1/2", "1\\2", "1/", "./1", "C:\\Users", "C:x", "C:", "/x", "\\\\server\\x", "1:x",
+        ] {
+            assert!(!proper(bad), "{bad}");
+            assert_eq!(home(base, &id, bad), None, "{bad}");
+        }
+        for bad in ["1.2.3.4.5", "1..2", "1.", ".1", "1.2 beta", "-1", "1234567890", "\u{661}"] {
+            assert!(!proper(bad), "{bad}");
+        }
+        assert_eq!(home(base, "..", "1"), None);
+    }
     #[test]
     fn finds_store_pages() {
         let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";

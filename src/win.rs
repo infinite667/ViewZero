@@ -170,10 +170,9 @@ impl View {
             // Check for typed text first: a suspended page cannot answer.
             let (typed, ctrl, web) = (self.typed.clone(), self.ctrl.clone(), self.web.clone());
             typed.set(true);
-            let _ = self.web.ExecuteScript(
-                PCWSTR(wide(TYPED).as_ptr()),
-                &ExecuteScriptCompletedHandler::create(Box::new(move |_, result| {
-                    typed.set(result != "false");
+            login::evaluate(&self.web, TYPED, move |result| {
+                let _ = (|| -> WinResult<()> {
+                    typed.set(result != false);
                     let mut shown = windows::core::BOOL::default();
                     ctrl.IsVisible(&mut shown)?;
                     if !shown.as_bool() && store::pref("sleep") && !audible(&web) {
@@ -183,8 +182,8 @@ impl View {
                             })))?;
                     }
                     Ok(())
-                })),
-            );
+                })();
+            });
         }
     }
     // A site can be silenced in its settings.

@@ -40,6 +40,12 @@ thread_local! {
 pub fn safe(site: &str) -> bool {
     crate::rules::origin(site).is_some()
 }
+// Unlike ExecuteScript, this does not count as a click of the person. After a click a page may
+// open a new tab.
+pub fn evaluate(web: &ICoreWebView2, script: &str, done: impl FnOnce(serde_json::Value) + 'static) {
+    let p = serde_json::json!({ "expression": script, "returnByValue": true });
+    call(web, "Runtime.evaluate", p, move |mut v| done(v["result"]["value"].take()));
+}
 pub fn call(web: &ICoreWebView2, method: &str, p: serde_json::Value, done: impl FnOnce(serde_json::Value) + 'static) {
     unsafe {
         let _ = web.CallDevToolsProtocolMethod(

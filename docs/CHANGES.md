@@ -7,6 +7,8 @@ ViewZero shows this list after an update. Put the newest version first. Write ev
 - Fake addresses: A website could open another site in a new tab and replace it with a page of its own, while the address bar still showed the other site. The address bar now shows what is really open.
 - Local network: ViewZero asks before a website connects to a program on your PC or to a device on your network, such as your router.
 - Windows files: ViewZero no longer loads a library of Windows from its own folder, where another program could put a fake one.
+- Pop-ups: A website could open one new tab without a click, because the engine took ViewZero's own ad hiding for a click.
+- Extensions: ViewZero refuses an extension with a false version number, which could have made it delete a folder of yours.
 - Task Manager: The program is now called "ViewZero" there.
 
 ## 0.4.6

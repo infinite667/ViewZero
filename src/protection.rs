@@ -347,21 +347,22 @@ impl Shield {
         let state = self.clone();
         let seq = self.navigation.get();
         let web = w.clone();
-        let _=w.ExecuteScript(PCWSTR(wide(&js).as_ptr()),&ExecuteScriptCompletedHandler::create(Box::new(move|ok,result|{
-            if ok.is_err()||seq!=state.navigation.get()||!state.enabled()||result.len()>300000{return Ok(())}
-            let (mut classes,mut ids):(Vec<String>,Vec<String>)=serde_json::from_str(&result).unwrap_or_default();
+        login::evaluate(w,&js,move|result|{
+            if seq!=state.navigation.get()||!state.enabled(){return}
+            let (mut classes,mut ids):(Vec<String>,Vec<String>)=serde_json::from_value(result).unwrap_or_default();
+            if classes.len().max(ids.len())>3000{return}
             let mut seen=state.seen.borrow_mut();
-            if seen.len()>20000{return Ok(())}
+            if seen.len()>20000{return}
             classes.retain(|c|seen.insert(format!("c{c}")));
             ids.retain(|i|seen.insert(format!("i{i}")));
-            if again&&classes.is_empty()&&ids.is_empty(){return Ok(())}
+            if again&&classes.is_empty()&&ids.is_empty(){return}
             let mut selectors=lists::selectors(&state.origin.borrow(),&classes,&ids);
             selectors.retain(|s|seen.insert(format!("s{s}")));
             state.cosmetic.set(state.cosmetic.get()+selectors.len());
-            if selectors.is_empty(){return Ok(())}
+            if selectors.is_empty(){return}
             let js=format!(r#"(()=>{{if(location.hostname.replace(/\.$/,'')!=={})return;const s=document.createElement("style");(document.head||document.documentElement).append(s);for(const rule of {})try{{s.sheet.insertRule(rule+"{{display:none!important}}")}}catch{{}}}})()"#,serde_json::to_string(&*state.host.borrow()).unwrap(),serde_json::to_string(&selectors).unwrap());
-            web.ExecuteScript(PCWSTR(wide(&js).as_ptr()),None)
-        })));
+            login::evaluate(&web,&js,|_|());
+        });
     }
     pub fn status(&self) -> String {
         if !self.enabled() {
