@@ -89,6 +89,8 @@ enum Click {
     Pause(String),
     Transfer(usize, bool),
     Folder,
+    TorrentFolder,
+    Reveal(String),
     Pick(usize),
     ExtAdd(String),
     ExtOpen(String),
@@ -513,19 +515,46 @@ fn click(c: Click) {
         Click::TorrentCancel(key) => torrent::cancel(key),
         Click::Folder => {
             hide();
-            unsafe {
-                windows_sys::Win32::UI::Shell::ShellExecuteW(
-                    hwnd(),
-                    null(),
-                    windows::core::w!("shell:Downloads").0,
-                    null(),
-                    null(),
-                    SW_SHOWNORMAL,
-                );
+            explorer("shell:Downloads");
+        }
+        Click::TorrentFolder => {
+            hide();
+            if let Some(folder) = torrent::folder() {
+                explorer(&format!("\"{}\"", folder.display()));
             }
+        }
+        Click::Reveal(file) => {
+            hide();
+            reveal(&file);
         }
     }
     refresh();
+}
+fn explorer(what: &str) {
+    let program = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+    unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            hwnd(),
+            null(),
+            wide(&format!(r"{program}\explorer.exe")).as_ptr(),
+            wide(what).as_ptr(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+// Opens the folder of a finished download with the file selected.
+fn reveal(file: &str) {
+    let path = std::path::Path::new(file);
+    if path.is_dir() {
+        explorer(&format!("\"{file}\""));
+    } else if path.is_file() {
+        explorer(&format!("/select,\"{file}\""));
+    } else if let Some(folder) = path.parent().filter(|p| p.is_dir()) {
+        explorer(&format!("\"{}\"", folder.display()));
+    } else {
+        site::tell("This folder is no longer there. It was moved or deleted.");
+    }
 }
 fn ext_page(id: &str, page: fn(&extension::Extension) -> Option<String>, large: bool) {
     let found = extension::list().into_iter().find(|e| e.id == id && e.on);
@@ -914,7 +943,7 @@ impl Draw<'_> {
             Step::Ask => (
                 "Download this torrent with ViewZero?",
                 [
-                    "It goes to your Downloads folder.",
+                    "It goes to Downloads, in ViewZero torrents.",
                     "Others who share it can see your IP address.",
                 ],
                 ("Yes, download here".to_string(), Click::TorrentHere),
@@ -1615,15 +1644,15 @@ impl Draw<'_> {
             History => "history",
             _ => "bookmarks",
         };
+        let torrents = self.s.page == Torrents;
         if download {
             self.button(
                 rect(x, self.y, 151, 33),
-                "Downloads folder",
-                Click::Folder,
+                if torrents { "Torrents folder" } else { "Downloads folder" },
+                if torrents { Click::TorrentFolder } else { Click::Folder },
                 false,
             );
             self.y += 43;
-            let torrents = self.s.page == Torrents;
             for job in if torrents { vec![] } else { api::progress() } {
                 self.transfer(
                     (&job.file, &job.detail, job.percent),
@@ -1682,17 +1711,27 @@ impl Draw<'_> {
             }
             let (id, value, date) = (r[0].parse().unwrap_or(0), r[1].clone(), r[2].clone());
             let action = if download {
-                Click::Folder
+                Click::Reveal(value.clone())
             } else {
                 Click::Visit(value.clone())
             };
-            let hot = self.hit(rect(x, y, w - 64, 58), action);
+            // For a file the name matters most, so the folder goes below it.
+            let place = std::path::Path::new(&value);
+            let (title, detail) = match (place.file_name(), place.parent()) {
+                (Some(name), Some(folder)) if download => (
+                    name.to_string_lossy().into_owned(),
+                    format!("{date}   ·   {}", folder.display()),
+                ),
+                _ => (value.clone(), date),
+            };
+            let end = if download { 193 } else { 64 };
+            let hot = self.hit(rect(x, y, w - end, 58), action);
             self.g
-                .panel(rect(x, y, w, 58), 11, if hot { 0x362e45 } else { CARD });
+                .panel(rect(x, y, w, 58), 11, if hot { 0x2a2438 } else { CARD });
             text(
                 self.dc,
-                rect(x + 15, y + 3, w - 83, 28),
-                &value,
+                rect(x + 15, y + 3, w - end - 19, 28),
+                &title,
                 14,
                 550,
                 WHITE,
@@ -1700,13 +1739,17 @@ impl Draw<'_> {
             );
             text(
                 self.dc,
-                rect(x + 15, y + 29, w - 83, 22),
-                &date,
+                rect(x + 15, y + 29, w - end - 19, 22),
+                &detail,
                 12,
                 400,
                 MUTED,
                 false,
             );
+            if download {
+                let place = rect(x + w - 181, y + 12, 122, 33);
+                self.button(place, "Open in folder", Click::Reveal(value), false);
+            }
             self.button(
                 rect(x + w - 52, y + 12, 38, 33),
                 "×",

@@ -27,7 +27,7 @@ It is a lightweight Windows x64 browser. It uses native Rust, Win32 and GDI+ con
 
 Open the shield beside the address bar to see blocked requests grouped by hostname and resource type. Click On to pause filtering for that hostname across this window and reload. Click Off to resume. Select Shields in Settings to see the list versions or update them. The filter list status and per-page count describe ViewZero's filtering. WebView2 may block additional resources independently.
 
-Type while the History, Bookmarks or Downloads panel is open to filter entries. Press Backspace to revise the query and Escape to close the panel. The × next to an entry removes the record only. The Downloads folder button opens the Windows Downloads folder. Files saved elsewhere remain at their chosen paths.
+Type while the History, Bookmarks or Downloads panel is open to filter entries. Press Backspace to revise the query and Escape to close the panel. The × next to an entry removes the record only. "Open in folder" shows a finished file in its folder. The Downloads folder button opens the Windows Downloads folder. Files saved elsewhere remain at their chosen paths.
 
 ## Performance and privacy
 
@@ -65,7 +65,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - A click on a magnet link, or a finished `.torrent` download, opens a question. "Yes" downloads in ViewZero. "No" offers the app that Windows uses for torrents, if there is one. A page cannot raise the question without a click.
 - The download runs in `ViewZero-Torrent.exe`, which uses [librqbit](https://github.com/ikatson/rqbit). It starts with the first torrent and ends with the last, so it costs nothing otherwise.
 - It only makes outgoing connections and does not upload, so Windows has no reason to ask about network access. Others who share the torrent can see your IP address, as with every torrent app. This is also true in private windows.
-- Files go to the Downloads folder. A new torrent never overwrites a file: it gets a folder of its own if the name is taken. File names that could leave that folder are refused. Finished files carry the Windows mark for files from the internet.
+- Files go to `Downloads\ViewZero torrents`, where every torrent has a folder of its own. A new torrent never overwrites a file: its folder gets a number if the name is taken. File names that could leave that folder are refused. Finished files carry the Windows mark for files from the internet.
 - Torrents have a page of their own under Downloads. Unfinished ones stay there after a restart and wait for "Resume". "Cancel" removes the unfinished files. Private windows remember nothing.
 - Linux and macOS do not have this yet.
 

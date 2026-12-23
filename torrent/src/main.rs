@@ -164,6 +164,9 @@ fn obey(
             if let Some(r) = item.ready {
                 let files = order["files"] == true;
                 let _ = rt.block_on(session.delete(TorrentIdOrHash::Id(r.handle.id()), files));
+                if files {
+                    remove_own(&r.folder, places);
+                }
                 if let Some(saved) = r.saved.filter(|_| order["keep"] != true) {
                     let _ = std::fs::remove_file(saved);
                 }
@@ -189,6 +192,15 @@ fn plain(name: &str) -> bool {
         && !device
         && !name.ends_with(['.', ' '])
         && !name.contains(|c: char| c.is_control() || r#"<>:"/\|?*"#.contains(c))
+}
+// Every torrent gets a folder of its own, named after the torrent or its only file.
+fn own_folder(base: &Path, name: &str, files: &[PathBuf]) -> PathBuf {
+    let stem = match files {
+        [only] => only.file_stem().map(|s| s.to_string_lossy().into_owned()),
+        _ => None,
+    };
+    let name = stem.as_deref().map_or(name, str::trim_end);
+    free(base, if plain(name) { name } else { "Torrent" })
 }
 fn free(base: &Path, name: &str) -> PathBuf {
     let mut path = base.join(name);
@@ -237,11 +249,15 @@ async fn discard(session: &Arc<Session>, places: &Places, source: &str, folder: 
             up = dir.parent();
         }
     }
-    if folder != places.downloads {
-        let _ = std::fs::remove_dir(folder);
-    }
+    remove_own(folder, places);
     let _ = std::fs::remove_file(source);
     Ok(())
+}
+// Fails, as it should, while anything is left in there.
+fn remove_own(folder: &Path, places: &Places) {
+    if folder.parent() == Some(&places.downloads) {
+        let _ = std::fs::remove_dir(folder);
+    }
 }
 fn lock(places: &Places, hash: &str) -> Result<Option<File>> {
     let Some(state) = &places.state else { return Ok(None) };
@@ -279,14 +295,8 @@ async fn add(
     let name = list.info.name().map(|n| n.to_string()).filter(|n| plain(n));
     let again = folder.is_some();
     // A new torrent never shares a name with something that is already there.
-    let folder = folder.unwrap_or_else(|| {
-        let base = &places.downloads;
-        if files.len() == 1 && !base.join(&files[0]).exists() {
-            base.clone()
-        } else {
-            free(base, name.as_deref().unwrap_or("Torrent"))
-        }
-    });
+    let folder = folder
+        .unwrap_or_else(|| own_folder(&places.downloads, name.as_deref().unwrap_or("Torrent"), &files));
     let hash = list.info_hash.as_string();
     let lock = lock(places, &hash)?;
     let mut saved = None;
@@ -308,8 +318,8 @@ async fn add(
         .await?
         .into_handle()
         .ok_or_else(|| anyhow!("This torrent could not be started."))?;
-    let path = match (&files[..], folder == places.downloads) {
-        ([only], _) => folder.join(only),
+    let path = match &files[..] {
+        [only] => folder.join(only),
         _ => folder.clone(),
     };
     Ok(Ready {
@@ -385,6 +395,11 @@ mod tests {
         std::fs::create_dir_all(base.join("Film")).unwrap();
         assert_eq!(free(&base, "Film"), base.join("Film (2)"));
         assert_eq!(free(&base, "Other"), base.join("Other"));
+        let one = [PathBuf::from("Song.mp3")];
+        let two = [PathBuf::from("a.txt"), PathBuf::from("b.txt")];
+        assert_eq!(own_folder(&base, "Song.mp3", &one), base.join("Song"));
+        assert_eq!(own_folder(&base, "Film", &two), base.join("Film (2)"));
+        assert_eq!(own_folder(&base, "x", &["CON.mp3".into()]), base.join("Torrent"));
         std::fs::remove_dir_all(base).unwrap();
     }
 }

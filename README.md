@@ -135,7 +135,7 @@ The same page turns extensions on and off, opens them, looks for updates and rem
 </div>
 
 1. Click a magnet link, or download a `.torrent` file.
-2. Choose **Yes** to download it with ViewZero. The files go to your Downloads folder.
+2. Choose **Yes** to download it with ViewZero. The files go to `Downloads\ViewZero torrents`, in a folder of their own.
 3. Choose **No** to open it in another torrent app, if you have one.
 
 The Torrents page shows the progress. You can pause a torrent, cancel it, or resume it after closing ViewZero.

@@ -181,8 +181,14 @@ fn downloads() -> Option<PathBuf> {
         folder.map(PathBuf::from)
     }
 }
+// All torrents go here, each in a folder of its own.
+pub fn folder() -> Option<PathBuf> {
+    let folder = downloads()?.join("ViewZero torrents");
+    std::fs::create_dir_all(&folder).ok()?;
+    Some(folder)
+}
 fn start() -> Option<Engine> {
-    let folder = downloads()?;
+    let folder = folder()?;
     let program = std::env::current_exe().ok()?.with_file_name(HELPER);
     let mut command = Command::new(program);
     command.arg(&folder).current_dir(&folder);
