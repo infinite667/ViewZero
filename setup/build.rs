@@ -82,4 +82,10 @@ fn main() {
     fs::write(&path, res).unwrap();
     println!("cargo:rustc-link-arg={}", path.display());
     println!("cargo:rustc-link-arg=/MANIFEST:NO");
+    // These bring libraries of their own, which Windows would look for beside the setup first if
+    // they were loaded before main() rules that out.
+    for name in ["urlmon", "wintrust", "crypt32"] {
+        println!("cargo:rustc-link-arg=/DELAYLOAD:{name}.dll");
+    }
+    println!("cargo:rustc-link-arg=delayimp.lib");
 }

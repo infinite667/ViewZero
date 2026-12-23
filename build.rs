@@ -23,9 +23,11 @@ fn pixel(x: f32, y: f32) -> [u8; 4] {
 mod version;
 fn main() {
     // Load the recorder's libraries only when a recording starts. Startup stays light, and
-    // editions of Windows without media features can still run the browser.
+    // editions of Windows without media features can still run the browser. The last four bring
+    // libraries of their own, which Windows would look for in the folder of the program first
+    // if they were loaded before run() rules that out.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-        for name in ["mfplat", "mfreadwrite", "d3d11", "mmdevapi"] {
+        for name in ["mfplat", "mfreadwrite", "d3d11", "mmdevapi", "winhttp", "wtsapi32", "comdlg32", "crypt32"] {
             println!("cargo:rustc-link-arg=/DELAYLOAD:{name}.dll");
         }
         println!("cargo:rustc-link-arg=delayimp.lib");
@@ -71,7 +73,7 @@ fn main() {
         group.extend(id.to_le_bytes());
     }
     version::record(&mut res, 14, 1, &group);
-    version::record(&mut res, 16, 1, &version::details("ViewZero.exe", "ViewZero web browser"));
+    version::record(&mut res, 16, 1, &version::details("ViewZero.exe", "ViewZero"));
     let path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("viewzero.res");
     std::fs::write(&path, res).unwrap();
     println!("cargo:rustc-link-arg={}", path.display());

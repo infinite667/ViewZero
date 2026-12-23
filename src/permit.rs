@@ -30,7 +30,10 @@ const fn kind(
     Kind { key, label, icon, usual, ask, engine }
 }
 const NONE: COREWEBVIEW2_PERMISSION_KIND = COREWEBVIEW2_PERMISSION_KIND_UNKNOWN_PERMISSION;
-pub const KINDS: [Kind; 16] = [
+// The engine reports these two, but its public list has no names for them yet.
+const NEARBY: COREWEBVIEW2_PERMISSION_KIND = COREWEBVIEW2_PERMISSION_KIND(14);
+const THIS_PC: COREWEBVIEW2_PERMISSION_KIND = COREWEBVIEW2_PERMISSION_KIND(15);
+pub const KINDS: [Kind; 18] = [
     kind("location", "Location", 0xe707, "Ask", "know your location", COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION),
     kind("camera", "Camera", 0xe722, "Ask", "use your camera", COREWEBVIEW2_PERMISSION_KIND_CAMERA),
     kind("microphone", "Microphone", 0xe720, "Ask", "use your microphone", COREWEBVIEW2_PERMISSION_KIND_MICROPHONE),
@@ -39,6 +42,8 @@ pub const KINDS: [Kind; 16] = [
     kind("files", "File editing", 0xe70f, "Ask", "open and change files that you choose", COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE),
     kind("windows", "Window management", 0xe78b, "Ask", "manage windows on all your screens", COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT),
     kind("midi", "MIDI devices", 0xe8d6, "Ask", "control your MIDI devices", COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES),
+    kind("pc", "Programs on this PC", 0xe977, "Ask", "connect to programs on this PC", THIS_PC),
+    kind("network", "Local network", 0xe968, "Ask", "connect to devices on your network, such as your router", NEARBY),
     kind("fonts", "Fonts", 0xe8d2, "Ask", "see the fonts on your PC", COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS),
     kind("notifications", "Notifications", 0xea8f, "Block", "", COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS),
     kind("sensors", "Motion sensors", 0xe957, "Block", "", COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS),
@@ -315,6 +320,7 @@ mod tests {
         // Never asked, and never given by itself.
         assert_eq!(answer(&s, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS), Some(false));
         assert_eq!(answer(&s, NONE), Some(false));
+        assert_eq!((answer(&s, NEARBY), answer(&s, THIS_PC)), (None, None));
         assert!(question(NONE).is_none() && question(camera).is_some());
     }
     #[test]

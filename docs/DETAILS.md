@@ -120,7 +120,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 
 ## Site menu
 
-- It shows how the page is encrypted, its certificate, its cookies and stored data, and 16 permissions that you can allow or block for the site.
+- It shows how the page is encrypted, its certificate, its cookies and stored data, and 18 permissions that you can allow or block for the site.
 - It lists only what the web engine lets ViewZero enforce. USB, serial, virtual reality and similar access stay blocked everywhere.
 
 ## Torrents

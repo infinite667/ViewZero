@@ -551,7 +551,7 @@ impl Screen {
                 rect(ax + 2, 45, 32, 36),
                 if self.home {
                     0xe721
-                } else if self.err.is_some() {
+                } else if self.err.is_some() || site::blank(&self.url) {
                     // No padlock for a page that never opened.
                     0xe946
                 } else {

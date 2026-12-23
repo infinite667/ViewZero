@@ -43,6 +43,12 @@ struct Places {
 }
 
 fn main() {
+    // Libraries of Windows come from Windows only, never from the folder of the program.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetDefaultDllDirectories(flags: u32) -> i32;
+    }
+    unsafe { SetDefaultDllDirectories(0x800) };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .max_blocking_threads(4)

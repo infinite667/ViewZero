@@ -7,4 +7,10 @@ fn main() {
     let path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("torrent.res");
     std::fs::write(&path, res).unwrap();
     println!("cargo:rustc-link-arg-bins={}", path.display());
+    // These bring libraries of their own, which Windows would look for beside the program first
+    // if they were loaded before main() rules that out.
+    for name in ["secur32", "crypt32"] {
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:{name}.dll");
+    }
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
 }

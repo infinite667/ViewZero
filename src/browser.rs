@@ -453,6 +453,9 @@ impl Browser {
                 v.visible(i == self.at);
                 if !std::mem::take(&mut t.popup) {
                     v.navigate(&t.url);
+                } else if cfg!(windows) {
+                    // Until its site answers, this is a blank page that its opener can write into.
+                    t.url = "about:blank".into();
                 }
                 #[cfg(windows)]
                 if t.muted {
@@ -485,8 +488,15 @@ impl Browser {
                 else {
                     return;
                 };
+                let mut url = url;
                 if !allowed(&url) {
-                    return;
+                    if url.starts_with("view-source:") || t.view.is_none() || t.error.is_some() || t.url.is_empty() {
+                        return;
+                    }
+                    // Another page can write into a blank page that it opened. The address of
+                    // the page before must not stay above that.
+                    url = "about:blank".into();
+                    t.title.clear();
                 }
                 // WebKitGTK reports the previous page again after a load was stopped.
                 // The warning must keep naming the address it is about.

@@ -35,6 +35,7 @@ struct Prompt {
     kind: i32,
 }
 thread_local! {
+    static ASKING: Cell<bool> = const { Cell::new(false) };
     static POPUPS: RefCell<Vec<(u64, Popup)>> = const { RefCell::new(vec![]) };
     static PROMPTS: RefCell<Vec<Prompt>> = const { RefCell::new(vec![]) };
     static UPGRADES: RefCell<Vec<(ICoreWebView2, String)>> = const { RefCell::new(vec![]) };
@@ -74,7 +75,11 @@ pub fn attach(id: u64, view: Option<&View>) {
 }
 use crate::rules::origin;
 pub unsafe fn prompts() {
-    for p in PROMPTS.take() {
+    // More can arrive while a question is open. They wait, so that none is asked twice.
+    if ASKING.replace(true) {
+        return;
+    }
+    while let Some(p) = PROMPTS.with_borrow_mut(|q| (!q.is_empty()).then(|| q.remove(0))) {
         let kind = COREWEBVIEW2_PERMISSION_KIND(p.kind);
         // An earlier question in this list may have settled it.
         let allow = permit::answer(&p.origin, kind).unwrap_or_else(|| {
@@ -97,6 +102,7 @@ pub unsafe fn prompts() {
         });
         let _ = p.deferral.Complete();
     }
+    ASKING.set(false);
 }
 // Earlier versions stored a permanent "deny" in the profile, which would hide the question.
 // Forgets what the person chose for every site.

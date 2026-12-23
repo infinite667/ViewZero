@@ -446,6 +446,8 @@ pub fn create(id: u64) {
 // The engine searches the local network for screens to cast to, and calls hide the local
 // address behind a name that is announced there. Both make Windows Firewall ask about public
 // and private networks. Without them, calls leave out the local address altogether.
+// The features that are on make the engine ask before a website reaches this PC or the network
+// at home. It knows the real address behind a name, also after a redirect.
 // The last two are the buttons of the developer tools that send the page to an online assistant.
 fn engine_options() -> ICoreWebView2EnvironmentOptions {
     let o = CoreWebView2EnvironmentOptions::default();
@@ -453,7 +455,7 @@ fn engine_options() -> ICoreWebView2EnvironmentOptions {
         // Every window has to ask for the same, because they share one engine.
         o.set_are_browser_extensions_enabled(true);
         o.set_additional_browser_arguments(format!(
-            "--disk-cache-size={} --disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns,msEdgeCSSCopilot,msEdgeAIExplainConsoleError --force-webrtc-ip-handling-policy=default_public_interface_only --webrtc-ip-handling-policy=default_public_interface_only",
+            "--disk-cache-size={} --enable-features=msWebViewAllowLocalNetworkAccessChecks,LocalNetworkAccessChecks:LocalNetworkAccessChecksWarn/false,LocalNetworkAccessChecksWebSockets,LocalNetworkAccessForWorkers,LocalNetworkAccessForSubframeNavigations --disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns,msEdgeCSSCopilot,msEdgeAIExplainConsoleError --force-webrtc-ip-handling-policy=default_public_interface_only --webrtc-ip-handling-policy=default_public_interface_only",
             safe::MOST
         ));
     }
@@ -1083,6 +1085,9 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
 }
 pub fn run() {
     unsafe {
+        // Libraries of Windows come from Windows only, never from the folder of the program.
+        use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
         if site::hand_over() {
             return;
         }

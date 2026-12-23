@@ -76,6 +76,11 @@ pub fn attach(web: &ICoreWebView2, id: u64) {
             let known = PAGES.with_borrow_mut(|p| {
                 let p = p.entry(id).or_default();
                 let same = p.context == context && p.document == document;
+                if !same {
+                    // The new page says itself what it is. Until then nothing may be offered.
+                    p.site.clear();
+                    (p.form, p.enter) = (0, false);
+                }
                 (p.context, p.document) = (context, document);
                 same
             });

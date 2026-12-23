@@ -155,7 +155,7 @@ unsafe fn on(w: P, name: &str, cb: P, data: usize) {
 }
 unsafe extern "C" fn source(w: P, _: P, id: P) {
     let s = string(webkit_web_view_get_uri(w));
-    if allowed(&s) {
+    if allowed(&s) || s == "about:blank" {
         dispatch(Event::Source(id as u64, s));
     }
 }
