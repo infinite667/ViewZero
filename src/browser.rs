@@ -11,7 +11,10 @@ pub struct Group;
 
 pub fn private() -> bool {
     static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| std::env::args_os().skip(1).any(|a| a == "--private"))
+    let asked = *MODE.get_or_init(|| std::env::args_os().skip(1).any(|a| a == "--private"));
+    #[cfg(windows)]
+    let asked = asked || platform::guest();
+    asked
 }
 pub const LINKS: [(&str, &str); 5] = [
     ("Gmail", "https://mail.google.com/"),
@@ -352,18 +355,17 @@ impl Browser {
                     return;
                 }
                 WindowMode(incognito) => {
-                    if std::env::current_exe()
+                    #[cfg(windows)]
+                    let started = platform::another_window(incognito);
+                    #[cfg(not(windows))]
+                    let started = std::env::current_exe()
                         .and_then(|exe| {
-                            let mut process = std::process::Command::new(exe);
-                            if incognito {
-                                process.arg("--private");
-                            } else {
-                                process.arg("--new");
-                            }
-                            process.spawn()
+                            std::process::Command::new(exe)
+                                .arg(if incognito { "--private" } else { "--new" })
+                                .spawn()
                         })
-                        .is_err()
-                    {
+                        .is_ok();
+                    if !started {
                         platform::invalid();
                     }
                     return;

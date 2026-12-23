@@ -89,7 +89,7 @@ pub fn store_page(web: &ICoreWebView2) {
     }
 }
 fn folder() -> PathBuf {
-    store::folder().join("Extensions")
+    profiles::folder().join("Extensions")
 }
 pub fn note() -> String {
     NOTE.with_borrow(|n| n.clone())

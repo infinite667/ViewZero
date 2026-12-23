@@ -110,7 +110,7 @@ fn get(host: &str, route: &str, most: usize, progress: &dyn Fn(usize)) -> Option
     unsafe { lists::download(host, 443, route, true, most, progress) }
 }
 fn folder() -> PathBuf {
-    store::folder().join("Update")
+    profiles::root().join("Update")
 }
 fn latest() -> Option<Option<Release>> {
     let route = format!("/repos/{REPO}/releases/latest");

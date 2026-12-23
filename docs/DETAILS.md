@@ -33,7 +33,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 
 - The home screen uses the built-in mountain image or a solid background. Typing starts the web engine locally by default. You can disable this in Performance. A plain domain uses HTTPS. Explicit HTTP is supported with a warning.
 - The memory indicator samples private committed memory in the app and accessible WebView2 processes. Shared engine processes may include other windows. Inactive tabs request suspension. Unloading background tabs releases their views and loses unsaved page state.
-- Tab restore is optional. It saves up to 60 distinct addresses from the last normal window closed. Only the first is loaded immediately. Clearing profile data turns off restore and clears the saved list. Browser data lives under `%LOCALAPPDATA%\ViewZero`. The local history database contains unencrypted addresses. It is not a secure vault.
+- Tab restore is optional. It saves up to 60 distinct addresses from the last normal window closed. Only the first is loaded immediately. Clearing profile data turns off restore and clears the saved list. Browser data lives under `%LOCALAPPDATA%\ViewZero`. See "Encryption on this PC" below for what is encrypted there.
 - Tabs unused for 30 minutes unload, unless they play audio or hold typed text in the main page. Text typed inside an embedded frame is not detected.
 - HTTP addresses are tried over HTTPS first. ViewZero asks before opening a site without encryption. Local addresses are exempt.
 - Sites can ask for the camera, microphone, location and clipboard. An answer lasts until the window closes, unless you choose Allow or Block for the site in the site menu. Kinds of access that the site menu does not list are blocked.
@@ -52,6 +52,25 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - EasyList and EasyPrivacy are compiled into the Windows browser. With updates enabled, normal windows check on web engine startup and hourly for a missing or four-day-old cache. Updates use HTTPS with no cookies, no redirects, bounded sizes and timeouts. An unsuccessful validation keeps the previous filters. Private windows read the local lists without checking for updates. The design runs no background service.
 - Cosmetic filtering applies a bounded set of matching CSS selectors after DOM load. Downloaded scriptlets are never executed. Ads served by the same site as the content and dynamic page changes may still appear. This browser does not reproduce all Brave Shields features. Use a maintained production browser for sensitive activity until this prototype has had further testing and review.
 
+## Profiles
+
+- Windows only. The first profile is "Default" and uses the folder `%LOCALAPPDATA%\ViewZero`, as earlier versions did. The others are in its subfolder `Profiles`. Names and colors are in `profiles.json`. Nothing about profiles leaves the PC.
+- Each profile has its own history, bookmarks, Vault with its own master password, cookies, extensions, torrents list and settings. A new one starts empty. The block lists are shared, because they are the same for everyone.
+- With several profiles, ViewZero asks at the start which one to open. "Ask at the start" on the Profiles page turns that off. A link from another program opens in a window that is already open, or in the profile that you used last.
+- The button beside the address bar shows the profile of the window. It appears when there are several.
+- Deleting a profile deletes its folder from the PC. "Default" can be renamed, but not deleted.
+- Profiles keep things apart. They are not a lock: whoever uses your Windows account can open each of them, except for their Vaults.
+- A guest window uses no profile. It has no Vault and no extensions, and its folder is emptied after it closes.
+
+## Encryption on this PC
+
+- History, bookmarks, download records, open tabs, group names and the sites with settings are encrypted in `browser.db` with AES-256-GCM. Each profile has a random key, which Windows protects for your account. A copy of the file, another account on the PC, or a disk in another PC does not give the addresses away.
+- The first start of 0.4.6 encrypts what earlier versions saved. It compares every entry before it replaces the old data, and changes nothing if one differs.
+- A program that runs in your Windows account can ask Windows for the same key. Only the Vault needs a password that Windows does not have.
+- After a new installation of Windows, a copy of the folder no longer opens. ViewZero then says so and offers to start with empty lists.
+- The web engine keeps a history of its own without encryption. ViewZero turns it off and deletes what is there when the last window closes. Links that you visited therefore do not change color.
+- The web engine still stores its cache, the data of sites and the names of the sites that set cookies in a form that others can read. The contents of cookies are encrypted. "Clear browsing data" with "Delete data on exit" removes them.
+
 ## Clear browsing data
 
 - Open it from History, from Privacy, or with Ctrl+Shift+Delete. Choose a time and what to delete. The data is deleted from the PC, not only from the list. Bookmarks and downloaded files stay.
@@ -69,13 +88,14 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 
 ## Passwords
 
-- Windows only. The file is `%LOCALAPPDATA%\ViewZero\passwords.vault`. ViewZero itself cannot open it without the master password.
+- Windows only. The file is `passwords.vault` in the folder of the profile. ViewZero itself cannot open it without the master password.
 - A random 256-bit key encrypts the list with AES-256-GCM, through the cryptography of Windows. That key is itself encrypted with a key made from the master password by Argon2id, with 256 MB of memory and three passes. A random secret that Windows protects for your account is part of the input, so a copy of the file is useless on its own. The length of the file is rounded up, so it says little about how many passwords there are.
 - Post-quantum methods such as ML-KEM protect keys that two computers exchange. Nothing is exchanged here. Symmetric encryption with 256-bit keys is what NIST uses as its highest reference level against quantum computers.
 - The padlock button beside the menu opens the Vault. It shows an open padlock while the passwords are unlocked.
 - It locks after 10 minutes without use of the PC, when Windows locks and when ViewZero closes. "Stay unlocked" turns the first two off. While it is unlocked, a program that controls your Windows account could read the passwords from memory. No password manager can prevent that.
 - ViewZero offers and fills passwords only on HTTPS pages and on localhost, only in the main page and not in frames, and only on the exact site they were saved for. "www." makes no difference. It never fills anything before you press "Fill in".
 - The script that finds sign-in forms is `src/login.js`. It runs in a world of its own that the page cannot see. It is not loaded when "Offer to save passwords" is off and nothing is saved.
+- When a page asks for a sign-in and a login is saved for that site, a small prompt opens near the Vault button. If the Vault is locked, it asks for the master password first. To know that, ViewZero keeps the addresses of the sites in the Vault, without names or passwords, in the encrypted list of the profile. After you close the prompt it stays away in that tab until you leave the site. "Suggest saved logins" in the Vault turns it off.
 - After a sign-in with another password than the saved one, ViewZero asks: "Update", "Keep both" or "Not now". A login with another name is saved beside the first. A refused sign-in asks nothing.
 - A copied password stays out of the clipboard history and leaves the clipboard after 30 seconds.
 - "Import" reads the CSV file that other browsers export. That file is not encrypted, so delete it afterwards. "Back up" writes an encrypted file that opens on any PC with the master password.

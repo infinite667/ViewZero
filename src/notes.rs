@@ -56,7 +56,9 @@ pub fn updated() -> Option<i64> {
         return None;
     }
     let now = code(update::CURRENT)?;
-    let old = store::number(SEEN).or_else(replaced);
+    // Only the first profile can be older than its own record.
+    let first = profiles::me() == profiles::Me::One(0);
+    let old = store::number(SEEN).or_else(|| if first { replaced() } else { None });
     if store::number(SEEN) != Some(now) {
         store::put(SEEN, now);
     }

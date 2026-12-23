@@ -52,6 +52,12 @@ fn post(e: Event) {
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "cipher.rs"]
+mod cipher;
+#[path = "profiles.rs"]
+mod profiles;
+#[path = "picker.rs"]
+mod picker;
 #[path = "login.rs"]
 mod login;
 #[path = "vault.rs"]
@@ -88,7 +94,11 @@ mod store;
 mod torrent;
 #[path = "update.rs"]
 mod update;
+pub use profiles::guest;
 pub use site::{expect as popup, requested, Popup};
+pub fn another_window(incognito: bool) -> bool {
+    profiles::open(profiles::me(), &[if incognito { "--private" } else { "--new" }])
+}
 pub fn utility(key: u32) {
     unsafe {
         PostMessageW(hwnd(), WM_APP + 5, key as usize, 0);
@@ -383,6 +393,7 @@ unsafe fn controller(env: &ICoreWebView2Environment, id: u64) {
                     shield: Rc::default(),
                 };
                 if view.configure().is_ok() {
+                    traces::watch(&view.web);
                     site::attach(id, Some(&view));
                     post(Event::Ready(id, view));
                     return Ok(());
@@ -453,14 +464,8 @@ fn warm() {
     }
     clear::used();
     lists::start(false);
-    let Some(dir) = std::env::var_os("LOCALAPPDATA") else {
-        complete(None);
-        return;
-    };
-    let path = std::path::PathBuf::from(dir)
-        .join("ViewZero")
-        .join("WebView2");
-    dock::no_welcome(&path);
+    let path = profiles::folder().join("WebView2");
+    traces::prepare(&path);
     let cb = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(|_, e| {
         complete(e);
         Ok(())
@@ -483,6 +488,8 @@ fn warm() {
 mod strip;
 #[path = "dock.rs"]
 mod dock;
+#[path = "traces.rs"]
+mod traces;
 #[path = "darkus.rs"]
 mod darkus;
 use darkus::*;
@@ -571,8 +578,8 @@ fn center(h: i32) -> i32 {
     BAR + ((h - BAR) * 26 / 100).max(106)
 }
 fn address_box(w: i32) -> (i32, i32) {
-    // Private windows show a label beside the buttons.
-    let used = 364 + if private() { PRIVATE } else { 0 };
+    // Private windows and windows of one of several profiles have a label beside the buttons.
+    let used = 364 + if profiles::chip().is_some() { PRIVATE } else { 0 };
     let span = (w - used).min(1050);
     ((w - used - span) / 2 + 153, span)
 }
@@ -854,13 +861,13 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             }
             suggest::hide();
             if wp != SIZE_MINIMIZED as usize {
-                panel::place_notes();
+                panel::follow();
                 layout();
             }
         }
         WM_MOVE => {
             suggest::hide();
-            panel::place_notes();
+            panel::follow();
             if let Some(c) = SCREEN.with_borrow(|s| s.controller.clone()) {
                 let _ = c.NotifyParentWindowPositionChanged();
             }
@@ -891,6 +898,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             }
         }
         login::OFFER => panel::passwords::offer(wp),
+        login::FORM => panel::passwords::recommend(),
         panel::passwords::DONE => panel::passwords::finish(lp),
         WM_TIMER if wp == panel::passwords::CLEAN => panel::passwords::clean(),
         // 7: Windows was locked.
@@ -1088,6 +1096,11 @@ pub fn run() {
             },
             null_mut(),
         );
+        if !profiles::begin() {
+            gp::GdiplusShutdown(token);
+            CoUninitialize();
+            return;
+        }
         let module = GetModuleHandleW(null());
         let name = wide("ViewZero");
         let class = WNDCLASSW {
@@ -1099,10 +1112,10 @@ pub fn run() {
             ..Default::default()
         };
         RegisterClassW(&class);
-        let title = wide(if private() {
-            "ViewZero • Private"
-        } else {
-            "ViewZero"
+        profiles::refresh();
+        let title = wide(&match profiles::chip() {
+            Some((name, _)) => format!("ViewZero • {name}"),
+            None => "ViewZero".into(),
         });
         let win = CreateWindowExW(
             0,
@@ -1122,6 +1135,7 @@ pub fn run() {
             return;
         }
         HWND_MAIN.set(win);
+        profiles::mark(win);
         SetWindowPos(
             win,
             null_mut(),
@@ -1217,5 +1231,6 @@ pub fn run() {
         }
         gp::GdiplusShutdown(token);
         CoUninitialize();
+        traces::sweep();
     }
 }

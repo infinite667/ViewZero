@@ -1,6 +1,6 @@
 [package]
 name = "viewzero-setup"
-version = "0.4.5"
+version = "0.4.6"
 authors = ["Murat Mehmeti"]
 edition = "2021"
 license-file = "../LICENSE"

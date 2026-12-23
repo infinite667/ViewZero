@@ -616,10 +616,11 @@ impl Screen {
         if actions::busy() {
             g.panel(rect(w - 84, 50, 7, 7), 4, accent());
         }
-        if private() {
+        if let Some((name, color)) = profiles::chip() {
             let r = rect(w - 204 - PRIVATE, 47, PRIVATE - 6, 32);
-            g.panel(r, 11, 0x6742c6);
-            text(dc, r, "Private", 13, 600, 0xf0e9ff, true);
+            self.add(r, Run(Utility(panel::PROFILES)));
+            g.panel(r, 11, color);
+            text(dc, RECT { left: r.left + px(7), right: r.right - px(7), ..r }, &name, 13, 600, 0xf0e9ff, true);
         }
         self.button(&g, rect(w - 39, 47, 32, 32), Menu, 0xe700, 16);
         if update::waiting().is_some() {
@@ -633,7 +634,7 @@ impl Screen {
                 text(
                     dc,
                     rect(mid - 200, y - 95, 400, 46),
-                    "Private window",
+                    if guest() { "Guest window" } else { "Private window" },
                     30,
                     600,
                     WHITE,
@@ -756,7 +757,11 @@ impl Screen {
                 text(
                     dc,
                     rect(mid - 264, y + 55, 528, 25),
-                    "Private tabs use separate cookies and site data.",
+                    if guest() {
+                        "Nothing from a profile is here, and nothing stays when you close it."
+                    } else {
+                        "Private tabs use separate cookies and site data."
+                    },
                     15,
                     500,
                     WHITE,

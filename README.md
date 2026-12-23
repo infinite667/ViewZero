@@ -70,7 +70,8 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Ad and Tracker Blocking | Blocks known ad and tracking addresses |
 | Tab Protection | Stops a page from turning your tab into an ad |
 | HTTPS First | Tries the secure address first and warns when a site has none |
-| Passwords | Saves them encrypted behind a master password and fills them in |
+| Profiles | Separate history, bookmarks, Vault and settings for work, school or other people |
+| Passwords | Saves them encrypted behind a master password and suggests them when you sign in |
 | Tab Groups | Named, coloured groups that fold, with pinned and muted tabs |
 | Import | Brings bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera and Firefox |
 | Site Permissions | Asks before a site uses your camera or microphone, and lets you decide for each site |
@@ -79,11 +80,11 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Suggestions | Shows history, bookmarks and searches as you type an address |
 | Extensions | Adds Chrome extensions from the Chrome Web Store |
 | Torrents | Asks what to do with a magnet link, and can download it |
-| Private Windows | Keep no history |
+| Private and Guest Windows | Keep no history. A guest window also shows nothing of yours |
 | Screenshots | Saves the page as a picture |
 | Page Recording | Records the page as a video |
 | Sleeping Tabs | Frees memory from tabs you do not use |
-| Bookmarks and History | Kept on your PC only |
+| Bookmarks and History | Kept on your PC only, encrypted on Windows |
 
 ---
 
@@ -141,7 +142,7 @@ The same page turns extensions on and off, opens them, looks for updates and rem
 
 ## Passwords
 
-ViewZero for Windows can save your passwords. Choose a master password once, in the Vault. The padlock button beside the menu opens it, and it has a section in Settings. After a sign-in ViewZero asks whether to save it. The key in the address bar fills it in later.
+ViewZero for Windows can save your passwords. Choose a master password once, in the Vault. The padlock button beside the menu opens it, and it has a section in Settings. After a sign-in ViewZero asks whether to save it. Next time a small prompt offers to fill it in. Each profile has its own Vault.
 
 - AES-256-GCM encrypts the passwords. Quantum computers are not expected to break 256-bit keys.
 - Argon2id turns the master password into a key. Each guess costs 256 MB of memory and about a second.
@@ -197,7 +198,8 @@ These are for Windows.
 
 - ViewZero has no account and sends no data about you to its developer.
 - Searches you type in the address bar go to your search engine to get suggestions. Addresses do not, and private windows never send any. Turn it off in Privacy.
-- History and bookmarks stay on your PC. They are not encrypted.
+- History and bookmarks stay on your PC. On Windows they are encrypted for your account, so another account or a copy of the files cannot read them. A program that runs in your own account could. On Linux and macOS they are not encrypted.
+- Profiles exist only on your PC. There is no sync.
 - ViewZero for Windows remembers what each site may use, and you can change it at the left end of the address. On Linux and macOS, permissions last until the window closes.
 - An update installs only after you agree, and only if the file matches the checksum on GitHub.
 - A torrent never overwrites your files, and unsafe file names are refused.

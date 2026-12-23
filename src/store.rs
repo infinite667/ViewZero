@@ -1,9 +1,9 @@
 // Use Windows' SQLite for atomic updates and safe sharing across browser windows.
 use super::*;
-use std::{
-    ffi::{c_char, c_void, CStr, CString},
-    path::PathBuf,
-};
+// What says something about the person is encrypted: addresses, titles, files, sites and names
+// of groups. Dates, counts and settings are not.
+use std::ffi::{c_char, c_void, CStr, CString};
+use zeroize::Zeroizing;
 type Ptr = *mut c_void;
 type Callback = unsafe extern "C" fn(Ptr, i32, *mut *mut c_char, *mut *mut c_char) -> i32;
 #[link(name = "winsqlite3")]
@@ -12,14 +12,55 @@ extern "C" {
     fn sqlite3_exec(db: Ptr, sql: *const c_char, cb: Option<Callback>, ctx: Ptr, err: Ptr) -> i32;
     fn sqlite3_close(db: Ptr) -> i32;
     fn sqlite3_open_v2(name: *const c_char, db: *mut Ptr, flags: i32, vfs: *const c_char) -> i32;
+    fn sqlite3_create_function(db: Ptr, name: *const c_char, args: i32, kind: i32, app: Ptr, f: Option<Function>, step: Option<Function>, end: Option<unsafe extern "C" fn(Ptr)>) -> i32;
+    fn sqlite3_value_type(v: Ptr) -> i32;
+    fn sqlite3_value_blob(v: Ptr) -> *const u8;
+    fn sqlite3_value_text(v: Ptr) -> *const u8;
+    fn sqlite3_value_bytes(v: Ptr) -> i32;
+    fn sqlite3_result_blob(ctx: Ptr, data: *const u8, n: i32, free: isize);
+    fn sqlite3_result_text(ctx: Ptr, data: *const u8, n: i32, free: isize);
+    fn sqlite3_result_value(ctx: Ptr, v: Ptr);
+    fn sqlite3_result_null(ctx: Ptr);
 }
-pub fn folder() -> PathBuf {
-    let p = PathBuf::from(
-        std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| std::env::temp_dir().into_os_string()),
-    )
-    .join("ViewZero");
-    let _ = std::fs::create_dir_all(&p);
-    p
+type Function = unsafe extern "C" fn(Ptr, i32, *mut Ptr);
+// SQLite makes its own copy of a result.
+const COPY: isize = -1;
+const BLOB: i32 = 4;
+const TEXT: i32 = 3;
+thread_local! {
+    static KEY: RefCell<Option<cipher::Key>> = const { RefCell::new(None) };
+    // Windows refused to open the key, because another account or PC made it.
+    static LOST: Cell<bool> = const { Cell::new(false) };
+}
+// Text from before 0.4.6 passes through dec() as it is. Encrypted values are always blobs.
+unsafe extern "C" fn dec(ctx: Ptr, _: i32, args: *mut Ptr) {
+    let v = *args;
+    if sqlite3_value_type(v) != BLOB {
+        return sqlite3_result_value(ctx, v);
+    }
+    let (data, n) = (sqlite3_value_blob(v), sqlite3_value_bytes(v));
+    let text = KEY.with_borrow(|k| {
+        if data.is_null() { None } else { cipher::unseal(k.as_ref()?, b"", std::slice::from_raw_parts(data, n as usize)) }
+    });
+    match text {
+        Some(t) => sqlite3_result_text(ctx, t.as_ptr(), t.len() as i32, COPY),
+        None => sqlite3_result_null(ctx),
+    }
+}
+unsafe extern "C" fn enc(ctx: Ptr, _: i32, args: *mut Ptr) {
+    let v = *args;
+    if sqlite3_value_type(v) != TEXT {
+        return sqlite3_result_value(ctx, v);
+    }
+    let (data, n) = (sqlite3_value_text(v), sqlite3_value_bytes(v));
+    let text = std::slice::from_raw_parts(data, n as usize);
+    match KEY.with_borrow(|k| cipher::seal_same(k.as_ref()?, text)) {
+        Some(b) => sqlite3_result_blob(ctx, b.as_ptr(), b.len() as i32, COPY),
+        None => sqlite3_result_null(ctx),
+    }
+}
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|b| format!("{b:02x}")).collect()
 }
 type Rows = Vec<Vec<String>>;
 unsafe extern "C" fn row(ctx: Ptr, n: i32, values: *mut *mut c_char, _: *mut *mut c_char) -> i32 {
@@ -50,8 +91,11 @@ impl Db {
         let path = if private() || cfg!(test) {
             ":memory:".into()
         } else {
-            folder().join("browser.db").to_string_lossy().into_owned()
+            profiles::folder().join("browser.db").to_string_lossy().into_owned()
         };
+        Self::at(path)
+    }
+    fn at(path: String) -> Self {
         let mut p = null_mut();
         if unsafe { sqlite3_open(CString::new(path).unwrap().as_ptr(), &mut p) } != 0 {
             if !p.is_null() {
@@ -62,7 +106,10 @@ impl Db {
             return Self(null_mut());
         }
         let db = Self(p);
-        db.run("PRAGMA busy_timeout=350; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;
+        for (name, f) in [(c"dec", dec as Function), (c"enc", enc as Function)] {
+            unsafe { sqlite3_create_function(p, name.as_ptr(), 1, 1, null_mut(), Some(f), None, None) };
+        }
+        db.run("PRAGMA busy_timeout=350; PRAGMA temp_store=MEMORY; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA secure_delete=ON;
         CREATE TABLE IF NOT EXISTS library (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, value TEXT NOT NULL, added INTEGER DEFAULT (strftime('%s','now')), UNIQUE(kind,value));
         CREATE TABLE IF NOT EXISTS preferences (name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);");
         db.run("CREATE TABLE IF NOT EXISTS sites (site TEXT NOT NULL, kind TEXT NOT NULL, allow INTEGER NOT NULL, PRIMARY KEY(site,kind));");
@@ -70,10 +117,65 @@ impl Db {
         // Older versions did not keep these. They fail when they are there already.
         db.run("ALTER TABLE library ADD COLUMN title TEXT;");
         db.run("ALTER TABLE library ADD COLUMN visits INTEGER;");
+        db.run("CREATE TABLE IF NOT EXISTS keyring (id INTEGER PRIMARY KEY CHECK(id=1), key BLOB NOT NULL);");
         if private() && !cfg!(test) {
-            db.inherit(&folder().join("browser.db"));
+            if !guest() {
+                db.inherit(&profiles::folder().join("browser.db"));
+            }
+        } else if db.run("PRAGMA user_version").first().is_some_and(|r| r[0] == "0") {
+            db.encrypt_all();
         }
         db
+    }
+    // Opens the key of this file, or makes it. Windows keeps it for this account only.
+    fn unlock(&self) -> bool {
+        if KEY.with_borrow(|k| k.is_some()) {
+            return true;
+        }
+        if LOST.get() {
+            return false;
+        }
+        let read = || self.run("SELECT hex(key) FROM keyring").first().map(|r| r[0].clone());
+        let saved = read().or_else(|| {
+            let new = Zeroizing::new(cipher::random::<32>());
+            let safe = cipher::account(&new[..], true)?;
+            // Another window may be first. Then its key counts.
+            self.run(&format!("INSERT OR IGNORE INTO keyring VALUES(1,X'{}')", hex(&safe)));
+            read()
+        });
+        // A database that is busy may answer next time.
+        let Some(saved) = saved else { return false };
+        let bytes: Vec<u8> = (0..saved.len() / 2).filter_map(|i| u8::from_str_radix(&saved[i * 2..i * 2 + 2], 16).ok()).collect();
+        let key = cipher::account(&bytes, false).and_then(|k| Some(Zeroizing::new(k[..].try_into().ok()?)));
+        LOST.set(key.is_none());
+        KEY.set(key);
+        !LOST.get()
+    }
+    // Versions before 0.4.6 kept everything as plain text.
+    fn encrypt_all(&self) {
+        if !self.unlock() {
+            return;
+        }
+        // Either everything changes or nothing. The first line proves that all of it can be read back.
+        let same = |table: &str, column: &str| format!("SELECT COUNT(*) FROM {table} WHERE dec(enc({column})) IS NOT {column};");
+        let parts = [("library", "value"), ("library", "title"), ("sites", "site"), ("tabs", "url"), ("tabs", "title"), ("groups", "name")];
+        if !self.exec("BEGIN IMMEDIATE") {
+            return;
+        }
+        let ok = parts.iter().all(|(t, c)| self.run(&same(t, c)).first().is_some_and(|r| r[0] == "0"))
+            && parts.iter().all(|(t, c)| self.exec(&format!("UPDATE {t} SET {c}=enc({c}) WHERE typeof({c})='text'")))
+            && self.exec("PRAGMA user_version=1")
+            && self.exec("COMMIT");
+        if ok {
+            // Nothing of the old text stays in the free parts of the files.
+            self.run("PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
+        } else {
+            self.run("ROLLBACK");
+        }
+    }
+    fn exec(&self, sql: &str) -> bool {
+        let Ok(sql) = CString::new(sql) else { return false };
+        !self.0.is_null() && unsafe { sqlite3_exec(self.0, sql.as_ptr(), None, null_mut(), null_mut()) } == 0
     }
     // Private windows start from the saved settings. The file is opened read-only and
     // changes made in the private window stay in memory.
@@ -117,7 +219,31 @@ impl Db {
 }
 thread_local! {static DB:Db=Db::open();}
 fn query(sql: &str) -> Rows {
-    DB.with(|db| db.run(sql))
+    DB.with(|db| {
+        if sql.contains("dec(") {
+            db.unlock();
+        }
+        db.run(sql)
+    })
+}
+// The encrypted form of a text, for a statement. Without the key it matches nothing, and
+// nothing can be saved.
+fn hide(s: &str) -> String {
+    DB.with(|db| db.unlock());
+    match KEY.with_borrow(|k| cipher::seal_same(k.as_ref()?, s.as_bytes())) {
+        Some(b) => format!("X'{}'", hex(&b)),
+        None => "NULL".into(),
+    }
+}
+// The lists are there, but this Windows account cannot open them.
+pub fn lost() -> bool {
+    !private() && !DB.with(|db| db.unlock()) && LOST.get()
+}
+// Gives up what cannot be read, so that new things can be saved.
+pub fn start_over() {
+    query("BEGIN IMMEDIATE; DELETE FROM library; DELETE FROM sites; DELETE FROM tabs; DELETE FROM groups; DELETE FROM keyring; COMMIT; PRAGMA wal_checkpoint(TRUNCATE);");
+    LOST.set(false);
+    KEY.take();
 }
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
@@ -148,30 +274,31 @@ pub fn pref(name: &str) -> bool {
                 | "unload"
                 | "suggest"
                 | "passwords"
+                | "recommend"
         ),
         |r| r[0] == "1",
     )
 }
 pub fn permission(site: &str, kind: &str) -> Option<i32> {
-    let sql = format!("SELECT allow FROM sites WHERE site={} AND kind={}", quote(site), quote(kind));
+    let sql = format!("SELECT allow FROM sites WHERE site={} AND kind={}", hide(site), quote(kind));
     query(&sql).first()?[0].parse().ok()
 }
 pub fn permit(site: &str, kind: &str, allow: Option<bool>) {
     query(&match allow {
-        Some(a) => format!("INSERT OR REPLACE INTO sites VALUES({},{},{})", quote(site), quote(kind), a as i32),
-        None => format!("DELETE FROM sites WHERE site={} AND kind={}", quote(site), quote(kind)),
+        Some(a) => format!("INSERT OR REPLACE INTO sites VALUES({},{},{})", hide(site), quote(kind), a as i32),
+        None => format!("DELETE FROM sites WHERE site={} AND kind={}", hide(site), quote(kind)),
     });
 }
 // Every site with a choice of its own, and how many it has.
 pub fn permitted() -> Vec<(String, usize)> {
-    query("SELECT site,COUNT(*) FROM sites GROUP BY site ORDER BY site")
+    query("SELECT dec(site),COUNT(*) FROM sites WHERE dec(site)!='' GROUP BY site ORDER BY 1")
         .into_iter()
         .map(|r| (r[0].clone(), r[1].parse().unwrap_or(0)))
         .collect()
 }
 pub fn reset_site(site: Option<&str>) {
     query(&match site {
-        Some(s) => format!("DELETE FROM sites WHERE site={}", quote(s)),
+        Some(s) => format!("DELETE FROM sites WHERE site={}", hide(s)),
         None => "DELETE FROM sites".into(),
     });
 }
@@ -203,7 +330,7 @@ pub fn record(kind: &str, s: &str) {
         "bookmarks" => 20_000,
         _ => 1000,
     };
-    let v = quote(s);
+    let v = hide(s);
     let old = format!("FROM library WHERE kind={k} AND value={v}");
     query(&format!("INSERT OR REPLACE INTO library(kind,value,title,visits) VALUES({k},{v},(SELECT title {old}),1+COALESCE((SELECT visits {old}),0)); DELETE FROM library WHERE kind={k} AND id<=(SELECT id FROM library WHERE kind={k} ORDER BY id DESC LIMIT 1 OFFSET {cap});"));
 }
@@ -213,8 +340,8 @@ pub fn title(url: &str, title: &str) {
     if !private() && !title.trim().is_empty() {
         query(&format!(
             "UPDATE library SET title={} WHERE value={} AND kind IN('history','bookmarks')",
-            quote(title.trim()),
-            quote(url)
+            hide(title.trim()),
+            hide(url)
         ));
     }
 }
@@ -226,7 +353,7 @@ pub fn matching(typed: &str) -> Vec<suggest::Found> {
     let word = word.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
     let like = quote(&format!("%{word}%"));
     query(&format!(
-        "SELECT id,value,title,COALESCE(visits,1),kind FROM library WHERE kind IN('history','bookmarks') AND (value LIKE {like} ESCAPE '\\' OR title LIKE {like} ESCAPE '\\') ORDER BY id DESC LIMIT 500"
+        "SELECT id,dec(value),dec(title),COALESCE(visits,1),kind FROM library WHERE kind IN('history','bookmarks') AND (dec(value) LIKE {like} ESCAPE '\\' OR dec(title) LIKE {like} ESCAPE '\\') ORDER BY id DESC LIMIT 500"
     ))
     .into_iter()
     .map(|r| suggest::Found {
@@ -268,8 +395,8 @@ pub fn import(kind: &str, items: &[import::Item], limit: usize) -> usize {
             continue;
         }
         let title: String = title.chars().filter(|c| !c.is_control()).take(200).collect();
-        let title = if title.trim().is_empty() { "NULL".into() } else { quote(title.trim()) };
-        let url = quote(url);
+        let title = if title.trim().is_empty() { "NULL".into() } else { hide(title.trim()) };
+        let url = hide(url);
         sql += &format!("INSERT OR IGNORE INTO mix VALUES({url},{added},{title},{visits});UPDATE mix SET title=COALESCE(title,{title}),visits=MAX(COALESCE(visits,1),{visits}) WHERE value={url};");
     }
     let limit = if kind == "history" { limit } else { 20_000 };
@@ -279,12 +406,24 @@ pub fn import(kind: &str, items: &[import::Item], limit: usize) -> usize {
     query("ROLLBACK;");
     count().saturating_sub(before)
 }
+// The sites with a saved password, so that a sign-in page can offer to unlock the Vault. Only
+// their addresses are here, encrypted like the history.
+pub fn set_logins(sites: &[String]) {
+    if private() || !DB.with(|db| db.unlock()) {
+        return;
+    }
+    let mut sql = String::from("BEGIN IMMEDIATE; DELETE FROM library WHERE kind='logins';");
+    for s in sites {
+        sql += &format!("INSERT OR IGNORE INTO library(kind,value) VALUES('logins',{});", hide(s));
+    }
+    query(&(sql + "COMMIT;"));
+}
 pub fn rows(kind: &str) -> Rows {
     if private() {
         return vec![];
     }
     let mut rows = query(&format!(
-        "SELECT id,value,added,title FROM library WHERE kind={} ORDER BY id DESC",
+        "SELECT id,dec(value),added,dec(title) FROM library WHERE kind={} AND dec(value)!='' ORDER BY id DESC",
         quote(kind)
     ));
     for r in &mut rows {
@@ -319,7 +458,7 @@ pub fn contains(kind: &str, url: &str) -> bool {
     !query(&format!(
         "SELECT id FROM library WHERE kind={} AND value={}",
         quote(kind),
-        quote(url)
+        hide(url)
     ))
     .is_empty()
 }
@@ -330,7 +469,7 @@ pub fn bookmark(url: &str) {
     if contains("bookmarks", url) {
         query(&format!(
             "DELETE FROM library WHERE kind='bookmarks' AND value={}",
-            quote(url)
+            hide(url)
         ));
     } else {
         record("bookmarks", url)
@@ -341,7 +480,7 @@ pub fn forget(kind: &str, value: &str) {
         query(&format!(
             "DELETE FROM library WHERE kind={} AND value={}",
             quote(kind),
-            quote(value)
+            hide(value)
         ));
     }
 }
@@ -361,7 +500,7 @@ pub fn since(kind: &str, from: u64) -> Vec<String> {
     }
     let kind = quote(kind);
     query(&format!(
-        "SELECT value FROM library WHERE kind={kind} AND added>={from} ORDER BY id DESC"
+        "SELECT dec(value) FROM library WHERE kind={kind} AND added>={from} AND dec(value)!='' ORDER BY id DESC"
     ))
     .into_iter()
     .map(|r| r[0].clone())
@@ -382,6 +521,79 @@ pub fn clear(kind: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn encrypts_what_older_versions_saved() {
+        let folder = std::env::temp_dir().join(format!("vz-old-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("browser.db").to_string_lossy().into_owned();
+        let mut p = null_mut();
+        assert_eq!(unsafe { sqlite3_open(CString::new(path.clone()).unwrap().as_ptr(), &mut p) }, 0);
+        let old = Db(p);
+        // The tables of 0.4.5.
+        old.run("PRAGMA journal_mode=WAL; CREATE TABLE library (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, value TEXT NOT NULL, added INTEGER DEFAULT (strftime('%s','now')), title TEXT, visits INTEGER, UNIQUE(kind,value));
+        CREATE TABLE preferences (name TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
+        CREATE TABLE sites (site TEXT NOT NULL, kind TEXT NOT NULL, allow INTEGER NOT NULL, PRIMARY KEY(site,kind));
+        CREATE TABLE tabs (n INTEGER PRIMARY KEY, url TEXT NOT NULL, title TEXT, pinned INTEGER, grp INTEGER, front INTEGER);
+        CREATE TABLE groups (id INTEGER PRIMARY KEY, name TEXT, color INTEGER, folded INTEGER);
+        INSERT INTO library(kind,value,title,visits,added) VALUES('history','https://secret.example/o''x','Bücher ☕',4,7),('bookmarks','https://secret.example/o''x',NULL,1,8),('downloads','C:\\secret\\file.zip',NULL,1,9);
+        INSERT INTO preferences VALUES('duck',1);
+        INSERT INTO sites VALUES('https://secret.example','camera',1);
+        INSERT INTO tabs VALUES(0,'https://secret.example/tab','Secret tab',0,3,1);
+        INSERT INTO groups VALUES(3,'Secret group',5,0);");
+        const ALL: &str = "SELECT id,kind,dec(value),added,dec(title),visits FROM library ORDER BY id";
+        let before = old.run("SELECT id,kind,value,added,title,visits FROM library ORDER BY id");
+        assert_eq!(before.len(), 3);
+        drop(old);
+        KEY.take();
+        let db = Db::at(path.clone());
+        assert_eq!(db.run(ALL), before);
+        assert_eq!(db.run("SELECT dec(site),kind,allow FROM sites"), [["https://secret.example", "camera", "1"]]);
+        assert_eq!(db.run("SELECT dec(url),dec(title) FROM tabs"), [["https://secret.example/tab", "Secret tab"]]);
+        assert_eq!(db.run("SELECT dec(name),color FROM groups"), [["Secret group", "5"]]);
+        assert_eq!(db.run("SELECT enabled FROM preferences WHERE name='duck'"), [["1"]]);
+        assert_eq!(db.run("PRAGMA integrity_check"), [["ok"]]);
+        drop(db);
+        for f in std::fs::read_dir(&folder).unwrap() {
+            let raw = std::fs::read(f.unwrap().path()).unwrap();
+            for word in ["secret", "Secret", "cher"] {
+                assert!(!raw.windows(word.len()).any(|w| w == word.as_bytes()), "{word}");
+            }
+        }
+        // The next start opens the same key again.
+        KEY.take();
+        let db = Db::at(path.clone());
+        assert!(db.unlock());
+        assert_eq!(db.run(ALL), before);
+        // With the key of another account nothing opens, and nothing is lost.
+        db.run("UPDATE keyring SET key=X'0102'");
+        KEY.take();
+        assert!(!db.unlock() && LOST.get());
+        assert_eq!(db.run(ALL)[0][2], "");
+        drop(db);
+        KEY.take();
+        LOST.set(false);
+        let db = Db::at(path);
+        assert_eq!(db.run("SELECT COUNT(*) FROM library"), [["3"]]);
+        LOST.set(false);
+        drop(db);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+    #[test]
+    fn finds_quickly() {
+        let begin = std::time::Instant::now();
+        query("BEGIN");
+        for i in 0..3000 {
+            let v = hide(&format!("https://example.org/page/{i}/with-a-usual-length"));
+            query(&format!("INSERT INTO library(kind,value,title) VALUES('bookmarks',{v},{v})"));
+        }
+        query("COMMIT");
+        println!("3000 saved in {:?}", begin.elapsed());
+        let begin = std::time::Instant::now();
+        assert!(matching("nothing-like-this").is_empty());
+        println!("3000 searched in {:?}", begin.elapsed());
+        assert_eq!(matching("page/2999/")[0].url, "https://example.org/page/2999/with-a-usual-length");
+        clear("bookmarks");
+    }
     #[test]
     fn dates_are_readable() {
         // Noon in London, so the day is the same in nearly every time zone.
@@ -473,6 +685,8 @@ pub fn theme() -> usize {
     query("SELECT enabled FROM preferences WHERE name='palette'")
         .first()
         .and_then(|v| v[0].parse().ok())
+        // A new profile begins with its own colour.
+        .or_else(|| profiles::current().filter(|p| p.id != 0).map(|p| p.color))
         .unwrap_or(0)
         .min(11)
 }
@@ -487,7 +701,7 @@ pub fn save_session(s: Session) {
         return;
     }
     // A second window that stayed empty does not replace the tabs of the first.
-    if s.tabs.is_empty() && std::env::args_os().len() > 1 {
+    if s.tabs.is_empty() && !profiles::first() || !DB.with(|db| db.unlock()) {
         return;
     }
     let mut sql = String::from("BEGIN IMMEDIATE; DELETE FROM library WHERE kind='session'; DELETE FROM tabs; DELETE FROM groups;");
@@ -495,12 +709,12 @@ pub fn save_session(s: Session) {
     let from = s.at.saturating_sub(199);
     for (i, (url, title, pinned, group)) in s.tabs.iter().enumerate().skip(from).take(200) {
         if allowed(url) {
-            let (url, title, front) = (quote(url), quote(title), i == s.at);
+            let (url, title, front) = (hide(url), hide(title), i == s.at);
             sql += &format!("INSERT INTO tabs VALUES({i},{url},{title},{},{group},{});", *pinned as i32, front as i32);
         }
     }
     for g in &s.groups {
-        sql += &format!("INSERT INTO groups VALUES({},{},{},{});", g.id, quote(&g.name), g.color, g.folded as i32);
+        sql += &format!("INSERT INTO groups VALUES({},{},{},{});", g.id, hide(&g.name), g.color, g.folded as i32);
     }
     query(&(sql + "COMMIT;"));
 }
@@ -508,14 +722,14 @@ pub fn forget_session() {
     query("DELETE FROM library WHERE kind='session'; DELETE FROM tabs; DELETE FROM groups; PRAGMA wal_checkpoint(TRUNCATE);");
 }
 pub fn session() -> Session {
-    if private() || !pref("restore") || std::env::args_os().len() > 1 {
+    if private() || !pref("restore") || !profiles::first() {
         return Session::default();
     }
     stored_session()
 }
 fn stored_session() -> Session {
     let mut s = Session::default();
-    for r in query("SELECT url,title,pinned,grp,front FROM tabs ORDER BY n") {
+    for r in query("SELECT dec(url),dec(title),pinned,grp,front FROM tabs ORDER BY n") {
         if allowed(&r[0]) {
             if r[4] == "1" {
                 s.at = s.tabs.len();
@@ -523,7 +737,7 @@ fn stored_session() -> Session {
             s.tabs.push((r[0].clone(), r[1].clone(), r[2] == "1", r[3].parse().unwrap_or(0)));
         }
     }
-    for r in query("SELECT id,name,color,folded FROM groups") {
+    for r in query("SELECT id,dec(name),color,folded FROM groups") {
         s.groups.push(Group {
             id: r[0].parse().unwrap_or(0),
             name: r[1].clone(),

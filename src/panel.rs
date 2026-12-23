@@ -30,7 +30,10 @@ pub enum Page {
     // The list behind the key, and the question after a sign-in.
     Logins,
     SaveLogin,
+    // The offer to fill in a saved login.
+    SignIn,
     Passwords,
+    Profiles,
     Shield,
     Appearance,
     Performance,
@@ -44,7 +47,7 @@ pub enum Page {
     About,
     Tabs,
 }
-const NAV: [(Page, u16, &str, &str); 12] = [
+const NAV: [(Page, u16, &str, &str); 13] = [
     (
         Appearance,
         0xe771,
@@ -79,14 +82,18 @@ const NAV: [(Page, u16, &str, &str); 12] = [
     (History, 0xe81c, "History", "Recently visited pages"),
     (Bookmarks, 0xe734, "Bookmarks", "Saved sites"),
     (Passwords, 0xe8d7, "Vault", "Your passwords, encrypted on this PC"),
+    (Profiles, 0xe77b, "Profiles", "Separate browsing, stored only on this PC"),
     (Tabs, 0xe8a9, "Open tabs", "Switch between pages"),
     (Keys, 0xe765, "Shortcuts", "Keyboard controls"),
     (About, 0xe946, "About", "ViewZero for Windows"),
 ];
 #[path = "passwords.rs"]
 pub mod passwords;
+#[path = "people.rs"]
+mod people;
 pub const KEY: u32 = 203;
 pub const VAULT: u32 = 206;
+pub const PROFILES: u32 = 207;
 const AUTHOR: &str = "https://github.com/infinite667";
 #[derive(Clone)]
 enum Click {
@@ -128,6 +135,8 @@ enum Click {
     SiteSet(&'static str, permit::Choice),
     SiteReset,
     Vault(passwords::Act),
+    Person(people::Act),
+    StartOver,
     Tabs(Do),
     ImportOpen(u8),
     ImportPick(usize),
@@ -160,6 +169,8 @@ struct Panel {
     // The part of the site menu that shows.
     tab: u8,
     group: u32,
+    // The form on the Profiles page.
+    person: Option<people::Form>,
 }
 thread_local! {static UI:RefCell<Panel>=RefCell::default();}
 // The button on the page of the Chrome Web Store.
@@ -172,7 +183,7 @@ fn current() -> HWND {
 // The window that a question belongs to.
 pub fn front() -> Option<HWND> {
     let (w, p) = UI.with_borrow(|s| (s.win, s.page));
-    (!w.is_null() && !matches!(p, Context | SaveLogin)).then_some(w)
+    (!w.is_null() && !matches!(p, Context | SaveLogin | SignIn)).then_some(w)
 }
 fn refresh() {
     let w = current();
@@ -220,7 +231,7 @@ unsafe fn screen(at: POINT) -> RECT {
     GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), &mut info);
     info.rcWork
 }
-const MENU_HEIGHT: i32 = 653;
+const MENU_HEIGHT: i32 = 686;
 const CLEAR_HEIGHT: i32 = 494;
 pub fn context(entries: Vec<site::Entry>, mut at: POINT) {
     unsafe {
@@ -396,7 +407,7 @@ fn tall(p: Page, tab: u8) -> Option<i32> {
             let (head, foot) = SHIELD;
             head + blocked_rows().clamp(1, 6) as i32 * 31 + foot
         }
-        Logins | SaveLogin => passwords::height(p),
+        Logins | SaveLogin | SignIn => passwords::height(p),
         Site => [205, 218, 196, 346][tab as usize % 4],
         _ => return None,
     })
@@ -488,32 +499,31 @@ pub fn open(p: Page) {
             Menu => (322, 0),
             Shield | Extensions => (394, 0),
             Site => (330, 0),
-            Logins | SaveLogin => (354, 0),
+            Logins | SaveLogin | SignIn => (354, 0),
             _ => (w - 24, h - BAR - 18),
         };
         // These are as tall as what they show. In a small window they scroll.
         if let Some(tall) = tall(p, 0) {
             ph = tall.min(h - BAR - 12);
         }
-        let mut pos = POINT {
-            x: px(w - pw - 10),
-            y: px(BAR + 3),
-        };
-        if p == Shield {
-            let (x, width) = address_box(w);
-            pos.x = px(x + width - pw);
-        } else if p == Extensions {
-            pos.x = px((w - 173 - pw).max(8));
-        } else if matches!(p, Logins | SaveLogin) {
-            let (x, width) = address_box(w);
-            pos.x = px((x + width - pw).max(8));
-        } else if p == Site {
-            pos.x = px(address_box(w).0);
-        }
-        ClientToScreen(hwnd(), &mut pos);
-        show(p, pos, px(pw), px(ph), vec![]);
+        show(p, corner(p, pw), px(pw), px(ph), vec![]);
         passwords::reload();
     }
+}
+// Below the button that the menu belongs to.
+unsafe fn corner(p: Page, pw: i32) -> POINT {
+    let (w, _) = dimensions();
+    let (x, width) = address_box(w);
+    let left = match p {
+        Shield => x + width - pw,
+        Extensions => (w - 173 - pw).max(8),
+        Logins | SaveLogin => (x + width - pw).max(8),
+        Site => x,
+        _ => w - pw - 10,
+    };
+    let mut at = POINT { x: px(left), y: px(BAR + 3) };
+    ClientToScreen(hwnd(), &mut at);
+    at
 }
 const NOTES: (i32, i32) = (66, 62);
 // Opens what changed after the version `old`. Zero lists every version.
@@ -537,10 +547,19 @@ unsafe fn notes_place(old: i64) -> (POINT, i32, i32) {
     ClientToScreen(hwnd(), &mut at);
     (at, px(520), px(tall))
 }
-// The notes stay open while the person uses the browser, so they follow its window.
-pub fn place_notes() {
+// Some panels stay open while the person uses the browser, so they follow its window.
+pub fn follow() {
     let (win, page, old) = UI.with_borrow(|s| (s.win, s.page, s.since));
-    if !win.is_null() && page == Notes {
+    if win.is_null() {
+        return;
+    }
+    if matches!(page, SaveLogin | SignIn) {
+        unsafe {
+            let at = corner(page, 354);
+            SetWindowPos(win, null_mut(), at.x, at.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+    if page == Notes {
         unsafe {
             let (at, w, h) = notes_place(old);
             SetWindowPos(win, null_mut(), at.x, at.y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -616,7 +635,7 @@ unsafe fn show(p: Page, pos: POINT, w: i32, h: i32, entries: Vec<site::Entry>) {
                 DeleteObject(region);
             }
         }
-        if p == SaveLogin {
+        if matches!(p, SaveLogin | SignIn) {
             // The person may be typing in the page already.
             ShowWindow(win, SW_SHOWNOACTIVATE);
         } else {
@@ -635,14 +654,7 @@ pub fn tool(key: u32) {
             }
         }
         15 => {
-            if std::env::current_exe()
-                .and_then(|p| {
-                    std::process::Command::new(p)
-                        .args(["--private", "--15min"])
-                        .spawn()
-                })
-                .is_err()
-            {
+            if !profiles::open(profiles::me(), &["--private", "--15min"]) {
                 api::alert("Unable to open a private window.");
             }
         }
@@ -651,6 +663,7 @@ pub fn tool(key: u32) {
         TABS => open(Tabs),
         KEY => open(Logins),
         VAULT => passwords::act(passwords::Act::Manage),
+        PROFILES => open(Profiles),
         SITE => {
             if let Some(site) = permit::site(&api::address()) {
                 permit::open(Some(site));
@@ -774,6 +787,18 @@ fn click(c: Click) {
         Click::ImportTick(what) => import::tick(what),
         Click::ImportStart => import::start(),
         Click::Vault(a) => passwords::act(a),
+        Click::Person(a) => people::act(a),
+        Click::StartOver => {
+            if api::ask(
+                "Start with empty lists?\n\nThe old history, bookmarks and site settings cannot be opened in this Windows account. They are deleted, so that ViewZero can save new ones.",
+                "Start over",
+                "Cancel",
+                api::Kind::Danger,
+            ) {
+                store::start_over();
+                UI.with_borrow_mut(|s| s.items = items(page));
+            }
+        }
         Click::Tabs(what) => {
             if !matches!(what, Do::Color(..)) {
                 hide();
@@ -991,6 +1016,7 @@ const INPUT: u32 = 0x1d1a26;
 fn entered() {
     match UI.with_borrow(|s| s.page) {
         TabGroup => hide(),
+        Profiles => people::act(people::Act::Save),
         p => passwords::enter(p),
     }
 }
@@ -1226,6 +1252,7 @@ impl Panel {
             TabGroup => d.tab_group(),
             Logins => d.logins(),
             SaveLogin => d.save_login(),
+            SignIn => d.sign_in(),
             Shield => d.shield(),
             _ => d.dashboard(w),
         }
@@ -1763,6 +1790,7 @@ impl Draw<'_> {
         self.line(0xe896, "Downloads", "Ctrl+J", Tool(74));
         self.line(0xe968, "Torrents", "", Click::Page(Torrents));
         self.line(0xe8a9, "Open tabs", "", Click::Page(Tabs));
+        self.line(0xe77b, "Profiles", "", Click::Page(Profiles));
         self.line(0xea18, "Shields", "", Click::Page(Protection));
         self.separator();
         self.g.glyph(rect(15, self.y, 32, 33), 0xe71e, 15, MUTED);
@@ -2366,6 +2394,7 @@ impl Draw<'_> {
             }
             SiteSettings => self.site_settings(),
             Passwords => self.passwords(),
+            Profiles => self.people(),
             Privacy => {
                 let duck = store::pref("duck");
                 self.option(
@@ -2401,7 +2430,7 @@ impl Draw<'_> {
                     self.toggle(
                         "history",
                         "Save browsing history",
-                        "Store up to 3,000 recent addresses on this PC.",
+                        "Up to 3,000 recent addresses, encrypted on this PC.",
                     );
                     self.toggle(
                         "confirm",
@@ -2625,6 +2654,12 @@ impl Draw<'_> {
         }
         if private() {
             self.info("Private windows do not save this list.");
+            return;
+        }
+        if store::lost() {
+            self.info("This list is encrypted for another Windows account, so it cannot be opened here.");
+            self.info("Nothing new can be saved until you start with empty lists.");
+            self.button(rect(x, self.y + 4, 150, 36), "Start over", Click::StartOver, false);
             return;
         }
         let query = self.s.filter.to_lowercase();

@@ -1,4 +1,4 @@
-ViewZero 0.4.5
+ViewZero 0.4.6
 Copyright (c) 2026 Murat Mehmeti. All rights reserved. Free to use. The source code is public to read, but not to reuse.
 https://github.com/infinite667/ViewZero/blob/main/LICENSE
 https://github.com/infinite667/ViewZero

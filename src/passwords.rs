@@ -48,10 +48,14 @@ struct State {
     copied: u32,
     // The tab that the question after a sign-in belongs to.
     tab: u64,
+    // The form that a saved login was offered for, by its tab, document and kind.
+    offered: Option<(u64, String, u8)>,
+    // Tabs where the person closed that offer, until they go to another site.
+    quiet: Vec<(u64, String)>,
 }
 thread_local! {
     static STATE: RefCell<State> = const { RefCell::new(State {
-        vault: None, list: vec![], busy: false, note: String::new(), form: Form::None, shown: None, copied: 0, tab: 0,
+        vault: None, list: vec![], busy: false, note: String::new(), form: Form::None, shown: None, copied: 0, tab: 0, offered: None, quiet: vec![],
     }) };
 }
 enum Job {
@@ -71,12 +75,13 @@ fn words(f: Fault) -> &'static str {
         Fault::Disk => "The passwords could not be read or saved on this PC.",
     }
 }
+// Guests have no Vault.
 pub fn exists() -> bool {
-    vault::file().exists()
+    !guest() && vault::file().exists()
 }
 // Someone who turned the question off can still fill in what is saved.
 pub fn wanted() -> bool {
-    store::pref("passwords") || exists()
+    !guest() && (store::pref("passwords") || exists())
 }
 pub fn unlocked() -> bool {
     STATE.with_borrow(|s| s.vault.is_some())
@@ -176,13 +181,26 @@ pub unsafe fn finish(p: isize) {
         }
         // Another password is saved, which only shows now. Ask before it changes.
     }
+    if opened {
+        index();
+        if page == SignIn && login::entrance().is_none_or(|e| matching(&e.0).is_empty()) {
+            hide();
+            site::tell("Nothing is saved for this site");
+        }
+    }
     layout();
     reload();
+}
+fn index() {
+    let mut sites = STATE.with_borrow(|s| s.list.iter().map(|e| plain(&e.site)).collect::<Vec<_>>());
+    sites.sort();
+    sites.dedup();
+    store::set_logins(&sites);
 }
 // Builds the text fields that the current state needs.
 pub fn reload() {
     let page = UI.with_borrow(|s| s.page);
-    if !matches!(page, Passwords | Logins | SaveLogin) {
+    if !matches!(page, Passwords | Logins | SaveLogin | SignIn) {
         return;
     }
     drop_fields();
@@ -216,8 +234,8 @@ pub fn reload() {
                 Form::Backup => add_field("", true, 200),
             }
         }
-        // A question after a sign-in must not take the keyboard from the page.
-        if page != SaveLogin && !field(0).is_null() {
+        // What opens by itself must not take the keyboard from the page.
+        if !matches!(page, SaveLogin | SignIn) && !field(0).is_null() {
             SetFocus(field(0));
         }
     }
@@ -243,7 +261,7 @@ fn saved_on(at: u64) -> String {
     format!("Saved {:04}-{:02}-{:02} at {:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
 }
 fn change(what: impl FnOnce(&mut Vec<Entry>)) -> bool {
-    STATE.with_borrow_mut(|s| {
+    let done = STATE.with_borrow_mut(|s| {
         let Some(v) = &s.vault else { return false };
         match v.change(what) {
             Ok(list) => {
@@ -260,7 +278,11 @@ fn change(what: impl FnOnce(&mut Vec<Entry>)) -> bool {
                 false
             }
         }
-    })
+    });
+    if done {
+        index();
+    }
+    done
 }
 // Adds an entry, or replaces the password of the same person on the same site.
 fn keep(list: &mut Vec<Entry>, site: &str, user: &str, pass: &str, when: u64) -> bool {
@@ -325,6 +347,35 @@ pub fn offer(id: usize) {
     STATE.with_borrow_mut(|s| s.tab = front);
     open(SaveLogin);
 }
+// ---- Before a sign-in
+// Shows a small offer near the Vault when the page in front asks for a login that is saved.
+pub fn recommend() {
+    let tab = SCREEN.with_borrow(|s| s.page);
+    let form = login::entrance();
+    let site = login::front().map(|f| f.0);
+    let open_now = UI.with_borrow(|s| (!s.win.is_null()).then_some(s.page));
+    let quiet = STATE.with_borrow_mut(|s| {
+        s.quiet.retain(|q| q.0 != tab || Some(&q.1) == site.as_ref());
+        s.quiet.iter().any(|q| q.0 == tab)
+    });
+    let Some((site, page, kind)) = form.filter(|_| !quiet && wanted() && store::pref("recommend")) else {
+        // The form went away, for example because the person signed in.
+        if open_now == Some(SignIn) {
+            hide();
+        }
+        return;
+    };
+    let now = Some((tab, page, kind));
+    if STATE.with_borrow(|s| s.offered == now) || open_now.is_some_and(|p| p != SignIn) || question::open() || !exists() {
+        return;
+    }
+    let saved = if unlocked() { !matching(&site).is_empty() } else { store::contains("logins", &plain(&site)) };
+    if saved {
+        say("");
+        STATE.with_borrow_mut(|s| s.offered = now);
+        open(SignIn);
+    }
+}
 // The name in the question, which the person can correct.
 fn name_now(t: &login::Typed) -> String {
     if field(0).is_null() || !unlocked() { name_of(t) } else { field_text(0).trim().to_owned() }
@@ -358,6 +409,10 @@ fn save(both: bool) {
 pub fn height(page: Page) -> i32 {
     let (open, note) = STATE.with_borrow(|s| (s.vault.is_some(), !s.note.is_empty()));
     let more = if note { 26 } else { 0 };
+    if page == SignIn {
+        let n = login::entrance().map_or(0, |e| matching(&e.0).len());
+        return more + if open { 72 + n.clamp(1, 3) as i32 * 52 + if n > 3 { 40 } else { 0 } } else { 190 };
+    }
     if page == SaveLogin {
         return more + if open { 214 } else if exists() { 190 } else { 168 };
     }
@@ -378,6 +433,7 @@ pub fn page_changed() {
         SaveLogin if other => act(Act::Later),
         _ => {}
     }
+    unsafe { PostMessageW(hwnd(), login::FORM, 0, 0) };
 }
 
 // ---- Clicks
@@ -488,7 +544,14 @@ pub fn act(a: Act) {
         Act::Save => save(false),
         Act::Both => save(true),
         Act::Later => {
-            login::done();
+            if UI.with_borrow(|s| s.page) == SignIn {
+                if let Some((site, _)) = login::front() {
+                    let tab = SCREEN.with_borrow(|s| s.page);
+                    STATE.with_borrow_mut(|s| s.quiet.push((tab, site)));
+                }
+            } else {
+                login::done();
+            }
             hide();
         }
         Act::Never => {
@@ -751,6 +814,38 @@ impl Draw<'_> {
             self.y += 44;
         }
     }
+    unsafe fn login_rows(&mut self, list: &[Entry], most: usize) {
+        let (x, w) = (self.x, self.w);
+        for e in list.iter().take(most) {
+            let r = rect(x, self.y, w, 46);
+            let hot = self.hit(r, Click::Vault(Act::Fill(e.id)));
+            self.g.panel(r, 10, if hot { 0x352c49 } else { CARD });
+            let who = if e.user.is_empty() { "No user name" } else { &e.user };
+            text(self.dc, rect(x + 14, self.y + 3, w - 90, 23), who, 14, 600, WHITE, false);
+            text(self.dc, rect(x + 14, self.y + 23, w - 90, 19), &saved_on(e.changed), 12, 400, MUTED, false);
+            text(self.dc, rect(x + w - 64, self.y, 54, 46), "Fill in", 13, 600, accent(), true);
+            self.y += 52;
+        }
+    }
+    // Opens by itself on a page that asks for a saved login.
+    pub unsafe fn sign_in(&mut self) {
+        let Some((site, _)) = login::front() else { return };
+        let list = matching(&site);
+        let title = match (unlocked(), list.len()) {
+            (false, _) => "Log in with a saved account?",
+            (_, 0 | 1) => "Log in with this account?",
+            _ => "Log in with one of these?",
+        };
+        self.head(title, permit::name(&site));
+        if !unlocked() {
+            self.unlock_form(self.w);
+            return;
+        }
+        self.login_rows(&list, 3);
+        if list.len() > 3 {
+            self.entry(0xe72e, "More in the Vault", 0xe76c, Click::Vault(Act::Manage));
+        }
+    }
     // Behind the key in the address bar.
     pub unsafe fn logins(&mut self) {
         let site = login::front().map_or(String::new(), |f| f.0);
@@ -773,16 +868,7 @@ impl Draw<'_> {
             text(self.dc, rect(x + 4, self.y, w, 44), "Nothing is saved for this site yet.", 13, 400, MUTED, false);
             self.y += 52;
         }
-        for e in list.iter().take(5) {
-            let r = rect(x, self.y, w, 46);
-            let hot = self.hit(r, Click::Vault(Act::Fill(e.id)));
-            self.g.panel(r, 10, if hot { 0x352c49 } else { CARD });
-            let who = if e.user.is_empty() { "No user name" } else { &e.user };
-            text(self.dc, rect(x + 14, self.y + 3, w - 90, 23), who, 14, 600, WHITE, false);
-            text(self.dc, rect(x + 14, self.y + 23, w - 90, 19), &saved_on(e.changed), 12, 400, MUTED, false);
-            text(self.dc, rect(x + w - 64, self.y, 54, 46), "Fill in", 13, 600, accent(), true);
-            self.y += 52;
-        }
+        self.login_rows(&list, 5);
         self.separator();
         if login::front().is_some_and(|f| f.1 == 2) {
             self.entry(0xe72e, "Suggest a strong password", 0, Click::Vault(Act::Strong));
@@ -844,6 +930,10 @@ impl Draw<'_> {
         let (x, w) = (self.x, self.w);
         let form = STATE.with_borrow(|s| s.form);
         let busy = STATE.with_borrow(|s| s.busy);
+        if guest() {
+            self.info("Guest windows have no Vault. Open a profile to use its passwords.");
+            return;
+        }
         if private() {
             self.info("Private windows can fill in passwords but never save them.");
         }
@@ -908,42 +998,63 @@ impl Draw<'_> {
             self.y += 48;
             return;
         }
+        let query = self.s.filter.to_lowercase();
+        // The logins of the page in front come first.
+        let here = login::front().filter(|_| query.is_empty());
+        let first = here.as_ref().map_or(vec![], |f| matching(&f.0));
+        if let (Some((site, kind)), false) = (&here, first.is_empty()) {
+            self.caption(&format!("For {}", permit::name(site)));
+            for e in &first {
+                self.saved_row(e, *kind > 0);
+            }
+            self.y += 6;
+        }
+        self.toggle("recommend", "Suggest saved logins", "Shows a small prompt on a page where you can sign in.");
         self.toggle("passwords", "Offer to save passwords", "Asks after you sign in to a site. Never in private windows.");
         self.toggle("vault_stay", "Stay unlocked", "Off locks after 10 minutes without use, and when Windows locks.");
-        let query = self.s.filter.to_lowercase();
         self.g.panel(rect(x, self.y, w, 35), 9, CARD);
         let hint = if query.is_empty() { "Type to filter this list…" } else { &self.s.filter };
         text(self.dc, rect(x + 14, self.y, w - 28, 35), hint, 14, 400, WHITE, false);
         self.y += 45;
-        let (mut list, shown) = STATE.with_borrow(|s| (s.list.clone(), s.shown));
+        let mut list = STATE.with_borrow(|s| s.list.clone());
+        list.retain(|e| !first.iter().any(|f| f.id == e.id));
         list.retain(|e| query.is_empty() || e.site.to_lowercase().contains(&query) || e.user.to_lowercase().contains(&query));
         list.sort_by_cached_key(|e| permit::name(&plain(&e.site)).to_owned());
-        if list.is_empty() {
+        if list.is_empty() && first.is_empty() {
             self.info("No passwords here yet. Import takes the CSV file that other browsers export.");
         }
         for e in &list {
-            let y = self.y;
-            self.y += 64;
-            if y + 60 < 0 || y >= self.h {
-                continue;
-            }
-            self.g.panel(rect(x, y, w, 58), 11, CARD);
-            text(self.dc, rect(x + 15, y + 3, w - 290, 28), permit::name(&e.site), 14, 600, WHITE, false);
-            let secret = if shown == Some(e.id) { e.pass.as_str() } else { "••••••••" };
-            let detail = if e.user.is_empty() { secret.to_owned() } else { format!("{}   ·   {secret}", e.user) };
-            text(self.dc, rect(x + 15, y + 29, w - 290, 22), &detail, 13, 400, MUTED, false);
-            let mut right = x + w - 12;
-            for (label, wide, act) in [
-                ("×", 34, Act::Delete(e.id)),
-                ("Edit", 54, Act::Form(Form::Edit(e.id))),
-                ("Copy", 60, Act::Copy(e.id)),
-                (if shown == Some(e.id) { "Hide" } else { "Show" }, 60, Act::Show(e.id)),
-            ] {
-                right -= wide;
-                self.button(rect(right, y + 12, wide, 33), label, Click::Vault(act), false);
-                right -= 6;
-            }
+            self.saved_row(e, false);
         }
+    }
+    unsafe fn saved_row(&mut self, e: &Entry, fill: bool) {
+        let (x, y, w) = (self.x, self.y, self.w);
+        self.y += 64;
+        if y + 60 < 0 || y >= self.h {
+            return;
+        }
+        let shown = STATE.with_borrow(|s| s.shown) == Some(e.id);
+        self.g.panel(rect(x, y, w, 58), 11, CARD);
+        let mut right = x + w - 12;
+        let mut buttons = vec![
+            ("×", 34, Act::Delete(e.id)),
+            ("Edit", 54, Act::Form(Form::Edit(e.id))),
+            ("Copy", 60, Act::Copy(e.id)),
+            (if shown { "Hide" } else { "Show" }, 60, Act::Show(e.id)),
+        ];
+        if fill {
+            buttons.push(("Fill in", 66, Act::Fill(e.id)));
+        }
+        for (label, wide, act) in buttons {
+            right -= wide;
+            self.button(rect(right, y + 12, wide, 33), label, Click::Vault(act), label == "Fill in");
+            right -= 6;
+        }
+        let room = right - x - 20;
+        text(self.dc, rect(x + 15, y + 3, room, 28), permit::name(&e.site), 14, 600, WHITE, false);
+        let secret = if shown { e.pass.as_str() } else { "••••••••" };
+        let detail = if e.user.is_empty() { secret.to_owned() } else { format!("{}   ·   {secret}", e.user) };
+        text(self.dc, rect(x + 15, y + 29, room, 22), &detail, 13, 400, MUTED, false);
     }
     unsafe fn about_vault(&mut self) {
         self.y += 6;

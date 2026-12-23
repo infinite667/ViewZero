@@ -133,7 +133,7 @@ fn describe() {
         [one] => format!("From {one}"),
         [first, rest @ ..] => format!("From {first} + {} more", rest.len()),
     };
-    let profile = store::folder().join(r"WebView2\EBWebView\Default");
+    let profile = profiles::folder().join(r"WebView2\EBWebView\Default");
     let bytes = size(&profile.join("Cache")) + size(&profile.join("Code Cache"));
     let cache = match (private(), bytes / 1_000_000) {
         (true, _) => "From this private window".into(),
@@ -233,25 +233,9 @@ pub fn used() {
         store::set("exit_due", true);
     }
 }
-fn alone() -> bool {
-    unsafe {
-        let (class, title) = (windows::core::w!("ViewZero").0, windows::core::w!("ViewZero").0);
-        let mut win = null_mut();
-        loop {
-            // Private windows have another title.
-            win = FindWindowExW(null_mut(), win, class, title);
-            if win.is_null() {
-                return true;
-            }
-            if win != hwnd() {
-                return false;
-            }
-        }
-    }
-}
 pub fn begin() {
     let what = saved();
-    if what != 0 && store::pref("exit_due") && alone() {
+    if what != 0 && store::pref("exit_due") && !profiles::another() {
         lists(what, 0);
         STARTUP.set(true);
         if !engine(what, 0) {
@@ -265,7 +249,7 @@ pub fn leaving() -> bool {
 // Returns true while the engine still has something to delete.
 pub fn leave() -> bool {
     let what = saved();
-    if what == 0 || !alone() {
+    if what == 0 || profiles::another() {
         return false;
     }
     lists(what, 0);

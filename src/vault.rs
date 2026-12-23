@@ -11,9 +11,9 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-use windows_sys::Win32::{Security::Cryptography::*, System::Threading::*};
+use cipher::{account, random, Key};
+use windows_sys::Win32::System::Threading::*;
 use zeroize::{Zeroize, Zeroizing};
-pub type Key = Zeroizing<[u8; 32]>;
 const MAGIC: &[u8; 8] = b"VZVAULT1";
 const MEMORY: u32 = 256 * 1024;
 const PASSES: u32 = 3;
@@ -46,85 +46,11 @@ pub enum Fault {
     Disk,
 }
 type Done<T> = std::result::Result<T, Fault>;
-fn random<const N: usize>() -> [u8; N] {
-    let mut b = [0u8; N];
-    let ok = unsafe {
-        BCryptGenRandom(null_mut(), b.as_mut_ptr(), N as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG)
-    };
-    // Without real random numbers nothing here is safe.
-    assert!(ok == 0, "Windows gave no random numbers");
-    b
-}
-// Encrypts or decrypts in place. `about` is not secret, but no one can change it.
-fn aes(key: &Key, nonce: &mut [u8; 12], about: &[u8], data: &mut [u8], tag: &mut [u8; 16], seal: bool) -> bool {
-    unsafe {
-        let mut handle = null_mut();
-        if BCryptGenerateSymmetricKey(BCRYPT_AES_GCM_ALG_HANDLE, &mut handle, null_mut(), 0, key.as_ptr(), 32, 0) != 0 {
-            return false;
-        }
-        let info = BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
-            cbSize: std::mem::size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32,
-            dwInfoVersion: 1,
-            pbNonce: nonce.as_mut_ptr(),
-            cbNonce: 12,
-            pbAuthData: about.as_ptr() as *mut _,
-            cbAuthData: about.len() as u32,
-            pbTag: tag.as_mut_ptr(),
-            cbTag: 16,
-            ..Default::default()
-        };
-        let (p, n, mut done) = (data.as_mut_ptr(), data.len() as u32, 0);
-        let info = (&info as *const BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO).cast();
-        let status = if seal {
-            BCryptEncrypt(handle, p, n, info, null_mut(), 0, p, n, &mut done, 0)
-        } else {
-            BCryptDecrypt(handle, p, n, info, null_mut(), 0, p, n, &mut done, 0)
-        };
-        BCryptDestroyKey(handle);
-        status == 0 && done == n
-    }
-}
 fn seal(key: &Key, about: &[u8], data: &[u8]) -> Done<Vec<u8>> {
-    let (mut nonce, mut tag) = (random::<12>(), [0u8; 16]);
-    let mut text = Zeroizing::new(data.to_vec());
-    if !aes(key, &mut nonce, about, &mut text, &mut tag, true) {
-        return Err(Fault::Disk);
-    }
-    Ok([&nonce[..], &tag, &text].concat())
+    cipher::seal(key, about, data).ok_or(Fault::Disk)
 }
 fn unseal(key: &Key, about: &[u8], data: &[u8]) -> Done<Zeroizing<Vec<u8>>> {
-    if data.len() < 28 {
-        return Err(Fault::Wrong);
-    }
-    let mut nonce: [u8; 12] = data[..12].try_into().unwrap();
-    let mut tag: [u8; 16] = data[12..28].try_into().unwrap();
-    let mut text = Zeroizing::new(data[28..].to_vec());
-    if aes(key, &mut nonce, about, &mut text, &mut tag, false) {
-        Ok(text)
-    } else {
-        Err(Fault::Wrong)
-    }
-}
-// Windows encrypts this for the account that is signed in.
-fn account(data: &[u8], protect: bool) -> Option<Zeroizing<Vec<u8>>> {
-    unsafe {
-        let blob = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr() as *mut _ };
-        let mut out = CRYPT_INTEGER_BLOB::default();
-        // 1: never show a window.
-        let ok = if protect {
-            CryptProtectData(&blob, null(), null(), null(), null(), 1, &mut out)
-        } else {
-            CryptUnprotectData(&blob, null_mut(), null(), null(), null(), 1, &mut out)
-        };
-        if ok == 0 || out.pbData.is_null() {
-            return None;
-        }
-        let bytes = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
-        let copy = Zeroizing::new(bytes.to_vec());
-        bytes.zeroize();
-        LocalFree(out.pbData.cast());
-        Some(copy)
-    }
+    cipher::unseal(key, about, data).ok_or(Fault::Wrong)
 }
 // Everything that is needed to turn the master password into the key.
 #[derive(Clone, PartialEq)]
@@ -245,12 +171,12 @@ fn unpack(mut b: &[u8]) -> Option<Vec<Entry>> {
     }
     Some(list)
 }
-// One window at a time may change the file.
-struct Turn(HANDLE);
+// One window at a time may change a file.
+pub struct Turn(HANDLE);
 impl Turn {
-    fn take() -> Self {
+    pub fn take(name: windows::core::PCWSTR) -> Self {
         unsafe {
-            let h = CreateMutexW(null(), 0, windows::core::w!("Local\\ViewZeroPasswords").0);
+            let h = CreateMutexW(null(), 0, name.0);
             if !h.is_null() {
                 WaitForSingleObject(h, 5000);
             }
@@ -268,8 +194,9 @@ impl Drop for Turn {
         }
     }
 }
+const TURN: windows::core::PCWSTR = windows::core::w!("Local\\ViewZeroPasswords");
 pub fn file() -> PathBuf {
-    store::folder().join("passwords.vault")
+    profiles::folder().join("passwords.vault")
 }
 // The new file replaces the old one in one step, so a power cut cannot leave half a file.
 fn write(path: &Path, head: &Head, key: &Key, list: &[Entry]) -> Done<()> {
@@ -297,7 +224,7 @@ pub struct Vault {
 }
 impl Vault {
     pub fn create(path: &Path, master: &str) -> Done<Self> {
-        let _turn = Turn::take();
+        let _turn = Turn::take(TURN);
         if path.exists() {
             return Err(Fault::Stale);
         }
@@ -328,7 +255,7 @@ impl Vault {
     }
     // Reads the newest list first, because another window may have changed it.
     pub fn change(&self, work: impl FnOnce(&mut Vec<Entry>)) -> Done<Vec<Entry>> {
-        let _turn = Turn::take();
+        let _turn = Turn::take(TURN);
         let mut list = self.list()?;
         work(&mut list);
         write(&self.path, &self.head, &self.key, &list)?;
@@ -336,7 +263,7 @@ impl Vault {
     }
     // A new key as well, so an old copy of the file says nothing about the new one.
     fn renew(&mut self, master: &str, list: &[Entry]) -> Done<()> {
-        let _turn = Turn::take();
+        let _turn = Turn::take(TURN);
         let key = Zeroizing::new(random());
         let head = Head::new(master, true, &key, MEMORY)?;
         write(&self.path, &head, &key, list)?;
@@ -448,7 +375,7 @@ mod tests {
         let mut data = hex("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39");
         let about = hex("feedfacedeadbeeffeedfacedeadbeefabaddad2");
         let mut tag = [0u8; 16];
-        assert!(aes(&key, &mut nonce, &about, &mut data, &mut tag, true));
+        assert!(cipher::aes(&key, &mut nonce, &about, &mut data, &mut tag, true));
         assert_eq!(tag.to_vec(), hex("76fc6ece0f4e1768cddf8853bb2d551b"));
         // The Argon2id example of RFC 9106 needs four lanes, so this is from the reference program.
         let out = Argon2::new(Algorithm::Argon2id, Version::V0x13, Params::new(65536, 2, 1, Some(32)).unwrap());

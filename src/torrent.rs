@@ -193,7 +193,7 @@ fn start() -> Option<Engine> {
     let mut command = Command::new(program);
     command.arg(&folder).current_dir(&folder);
     if !private() {
-        command.arg(store::folder().join("Torrents"));
+        command.arg(profiles::folder().join("Torrents"));
     }
     let mut child = command
         .stdin(Stdio::piped())

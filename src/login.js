@@ -29,10 +29,20 @@
     const named = before.filter((e) => /user|e-?mail|login|account|identifier/.test(about(e)) || e.type === "email");
     return named.at(-1) || (secret ? before.at(-1) : undefined);
   };
+  // Whether the form is for signing in. A field for a newsletter or a new password is not.
+  const entrance = (list, name) => {
+    if (list.length) return list.length === 1 && !/new-password/.test(list[0].autocomplete);
+    return !!name && (/username|webauthn/.test(name.autocomplete) || /user|login|account|identifier/.test(`${name.name} ${name.id}`.toLowerCase())
+      || /log-?in|sign-?in|auth|sso|session/i.test(location.host + location.pathname));
+  };
   let last;
   const report = () => {
-    const f = secrets().length ? 2 : user() ? 1 : 0;
-    if (f !== last) send("form", { f: (last = f) });
+    const list = secrets();
+    const name = list.length ? undefined : user();
+    const f = list.length ? 2 : name ? 1 : 0;
+    const s = entrance(list, name);
+    if (`${f}${s}` !== last) send("form", { f, s });
+    last = `${f}${s}`;
     return f;
   };
   // What was typed, at the moment it is sent.

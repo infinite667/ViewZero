@@ -330,7 +330,7 @@ pub fn start(manual: bool) {
         return;
     }
     let auto = store::pref("updates");
-    let path = store::folder().join("lists.txt");
+    let path = profiles::root().join("lists.txt");
     std::thread::spawn(move || {
         let first = RULES.get().is_none();
         rules();

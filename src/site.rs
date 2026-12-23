@@ -814,13 +814,9 @@ pub unsafe fn hand_over() -> bool {
     let Some(url) = requested() else {
         return false;
     };
-    let win = FindWindowW(
-        windows::core::w!("ViewZero").0,
-        windows::core::w!("ViewZero").0,
-    );
-    if win.is_null() {
+    let Some(win) = profiles::for_links() else {
         return false;
-    }
+    };
     let data = COPYDATASTRUCT {
         dwData: LINK,
         cbData: url.len() as u32,

@@ -4,6 +4,7 @@ use super::*;
 use std::collections::HashMap;
 use zeroize::Zeroize;
 pub const OFFER: u32 = WM_APP + 21;
+pub const FORM: u32 = WM_APP + 22;
 const WORLD: &str = "ViewZero";
 #[derive(Clone)]
 pub struct Typed {
@@ -21,8 +22,12 @@ impl Drop for Typed {
 struct Page {
     // The document that is open now. A fill meant for another one fails.
     context: i64,
+    // The numbers above start again in a new engine process, so the document is kept too.
+    document: String,
     site: String,
     form: u8,
+    // It is there to sign in, and not to register or to change a password.
+    enter: bool,
     // From the first step of a sign-in with two steps.
     user: Option<(String, String, Instant)>,
     typed: Option<Typed>,
@@ -60,7 +65,9 @@ pub fn attach(web: &ICoreWebView2, id: u64) {
     }
     let page = web.clone();
     call(web, "Page.getFrameTree", serde_json::json!({}), move |v| {
-        let Some(frame) = v["frameTree"]["frame"]["id"].as_str() else { return };
+        let frame = &v["frameTree"]["frame"];
+        let document = frame["loaderId"].as_str().unwrap_or_default().to_owned();
+        let Some(frame) = frame["id"].as_str() else { return };
         let p = serde_json::json!({ "frameId": frame, "worldName": WORLD });
         let next = page.clone();
         call(&page, "Page.createIsolatedWorld", p, move |v| {
@@ -68,7 +75,9 @@ pub fn attach(web: &ICoreWebView2, id: u64) {
             // The same document answers with the same number.
             let known = PAGES.with_borrow_mut(|p| {
                 let p = p.entry(id).or_default();
-                std::mem::replace(&mut p.context, context) == context
+                let same = p.context == context && p.document == document;
+                (p.context, p.document) = (context, document);
+                same
             });
             if !known {
                 let p = serde_json::json!({ "expression": include_str!("login.js"), "contextId": context });
@@ -91,8 +100,7 @@ fn listen(web: ICoreWebView2, id: u64, context: i64) {
         listen(next, id, context);
     });
 }
-fn heard(
-id: u64, context: i64, v: &serde_json::Value) {
+fn heard(id: u64, context: i64, v: &serde_json::Value) {
     let text = |k: &str| v[k].as_str().unwrap_or_default().chars().take(1000).collect::<String>();
     let site = text("o");
     let mut offer = false;
@@ -103,12 +111,15 @@ id: u64, context: i64, v: &serde_json::Value) {
             return;
         }
         if kind == "page" {
-            (p.site, p.form) = (site.clone(), 0);
+            (p.site, p.form, p.enter) = (site.clone(), 0, false);
             p.typed.take_if(|t| t.at.elapsed().as_secs() > 90);
             return;
         }
         match kind {
-            "form" => p.form = v["f"].as_u64().unwrap_or(0) as u8,
+            "form" => {
+                p.form = v["f"].as_u64().unwrap_or(0) as u8;
+                p.enter = v["s"] == true;
+            }
             "user" => p.user = Some((site.clone(), text("u"), Instant::now())),
             "try" if safe(&site) && !text("p").is_empty() => {
                 let mut user = text("u");
@@ -131,6 +142,8 @@ id: u64, context: i64, v: &serde_json::Value) {
     unsafe {
         if offer {
             PostMessageW(hwnd(), OFFER, id as usize, 0);
+        } else if v["k"] == "form" {
+            PostMessageW(hwnd(), FORM, 0, 0);
         }
     }
     if SCREEN.with_borrow(|s| s.page) == id {
@@ -150,6 +163,13 @@ pub fn done() {
 pub fn front() -> Option<(String, u8)> {
     let id = SCREEN.with_borrow(|s| s.page);
     PAGES.with_borrow(|p| p.get(&id).filter(|p| safe(&p.site)).map(|p| (p.site.clone(), p.form)))
+}
+// The page in front when it asks for a login: its site, its document and the kind of form.
+pub fn entrance() -> Option<(String, String, u8)> {
+    let id = SCREEN.with_borrow(|s| s.page);
+    PAGES.with_borrow(|p| {
+        p.get(&id).filter(|p| safe(&p.site) && p.form > 0 && p.enter).map(|p| (p.site.clone(), p.document.clone(), p.form))
+    })
 }
 fn run(call: &str, args: serde_json::Value, site: &str) -> bool {
     let id = SCREEN.with_borrow(|s| s.page);
