@@ -194,7 +194,11 @@ pub fn record(kind: &str, s: &str) {
         return;
     }
     let k = quote(kind);
-    let cap = if kind == "history" { 3000 } else { 1000 };
+    let cap = match kind {
+        "history" => 3000,
+        "bookmarks" => 20_000,
+        _ => 1000,
+    };
     let v = quote(s);
     let old = format!("FROM library WHERE kind={k} AND value={v}");
     query(&format!("INSERT OR REPLACE INTO library(kind,value,title,visits) VALUES({k},{v},(SELECT title {old}),1+COALESCE((SELECT visits {old}),0)); DELETE FROM library WHERE kind={k} AND id<=(SELECT id FROM library WHERE kind={k} ORDER BY id DESC LIMIT 1 OFFSET {cap});"));
@@ -231,12 +235,52 @@ pub fn matching(typed: &str) -> Vec<suggest::Found> {
     })
     .collect()
 }
+// Opens the file of another browser. Only for a copy.
+pub fn reading(file: &std::path::Path, work: impl FnOnce(&dyn Fn(&str) -> Vec<Vec<String>>)) {
+    let Ok(name) = CString::new(file.to_string_lossy().as_bytes()) else { return };
+    let mut p = null_mut();
+    let ok = unsafe { sqlite3_open(name.as_ptr(), &mut p) } == 0;
+    let db = Db(p);
+    if ok {
+        work(&|sql| db.run(sql));
+    }
+}
+// Adds pages from another browser and returns how many were new. Lists show the highest
+// number first, so everything gets a new number in the order of its time.
+pub fn import(kind: &str, items: &[import::Item], limit: usize) -> usize {
+    if private() {
+        return 0;
+    }
+    let k = quote(kind);
+    let count = || query(&format!("SELECT COUNT(*) FROM library WHERE kind={k}"))
+        .first()
+        .and_then(|r| r[0].parse::<usize>().ok())
+        .unwrap_or(0);
+    let before = count();
+    let mut sql = String::from("BEGIN IMMEDIATE; CREATE TEMP TABLE mix(value TEXT PRIMARY KEY, added INTEGER, title TEXT, visits INTEGER);");
+    sql += &format!("INSERT INTO mix SELECT value,added,title,visits FROM library WHERE kind={k} ORDER BY id;");
+    for (url, title, visits, added) in items {
+        if url.len() > 8192 {
+            continue;
+        }
+        let title: String = title.chars().filter(|c| !c.is_control()).take(200).collect();
+        let title = if title.trim().is_empty() { "NULL".into() } else { quote(title.trim()) };
+        let url = quote(url);
+        sql += &format!("INSERT OR IGNORE INTO mix VALUES({url},{added},{title},{visits});UPDATE mix SET title=COALESCE(title,{title}),visits=MAX(COALESCE(visits,1),{visits}) WHERE value={url};");
+    }
+    let limit = if kind == "history" { limit } else { 20_000 };
+    sql += &format!("DELETE FROM library WHERE kind={k}; INSERT INTO library(kind,value,added,title,visits) SELECT {k},value,added,title,visits FROM (SELECT rowid AS n,* FROM mix ORDER BY added DESC,n DESC LIMIT {limit}) ORDER BY added,n; DROP TABLE mix; COMMIT;");
+    query(&sql);
+    // Leaves nothing half done if a step failed.
+    query("ROLLBACK;");
+    count().saturating_sub(before)
+}
 pub fn rows(kind: &str) -> Rows {
     if private() {
         return vec![];
     }
     let mut rows = query(&format!(
-        "SELECT id,value,added FROM library WHERE kind={} ORDER BY id DESC",
+        "SELECT id,value,added,title FROM library WHERE kind={} ORDER BY id DESC",
         quote(kind)
     ));
     for r in &mut rows {

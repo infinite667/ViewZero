@@ -52,6 +52,8 @@ fn post(e: Event) {
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "import.rs"]
+mod import;
 #[path = "permit.rs"]
 mod permit;
 #[path = "notes.rs"]
@@ -842,6 +844,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 warm();
             }
         }
+        import::DONE => import::finish(lp),
         permit::CHANGED => panel::refresh_site(),
         suggest::CHANGED => suggest::news(),
         WM_TIMER if wp == suggest::ASK_TIMER => suggest::ask(),

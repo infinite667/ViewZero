@@ -17,6 +17,7 @@ pub enum Page {
     Extensions,
     // What to delete, now or on exit.
     ClearData,
+    Import,
     // The question before an extension is added.
     NewExtension,
     // What changed since the last version.
@@ -115,6 +116,10 @@ enum Click {
     SiteOpen(Option<String>),
     SiteSet(&'static str, permit::Choice),
     SiteReset,
+    ImportOpen(u8),
+    ImportPick(usize),
+    ImportTick(u8),
+    ImportStart,
     SiteDelete,
     ExtYes,
     TorrentHere,
@@ -229,6 +234,23 @@ pub fn ask_extension() {
 pub fn refresh_extensions() {
     if UI.with_borrow(|s| s.page == Extensions) {
         fit();
+        refresh();
+    }
+}
+pub fn open_import(what: u8) {
+    import::prepare(what);
+    unsafe {
+        hide();
+        let (w, h) = dimensions();
+        let mut at = POINT { x: px((w - 460) / 2), y: px(BAR + 14) };
+        ClientToScreen(hwnd(), &mut at);
+        let rows = import::menu().sources.len().clamp(1, 5) as i32;
+        show(Import, at, px(460), px((IMPORT.0 + rows * 42 + 12 + IMPORT.1).min(h - BAR - 28)), vec![]);
+    }
+}
+const IMPORT: (i32, i32) = (60, 206);
+pub fn refresh_import() {
+    if UI.with_borrow(|s| s.page == Import) {
         refresh();
     }
 }
@@ -605,6 +627,10 @@ fn click(c: Click) {
                 permit::choose(&site, key, choice);
             }
         }
+        Click::ImportOpen(what) => open_import(what),
+        Click::ImportPick(i) => import::pick(i),
+        Click::ImportTick(what) => import::tick(what),
+        Click::ImportStart => import::start(),
         Click::SiteReset => {
             store::reset_site(permit::current().as_deref());
             crate::browser::sound();
@@ -993,6 +1019,7 @@ impl Panel {
             NewExtension => d.new_extension(),
             Notes => d.notes(),
             Site => d.site(),
+            Import => d.import(),
             Shield => d.shield(),
             _ => d.dashboard(w),
         }
@@ -1176,6 +1203,72 @@ impl Draw<'_> {
             self.info("then press \"Add to ViewZero\" there.");
         }
     }
+    unsafe fn tick(&mut self, y: i32, on: bool) {
+        let x = self.x;
+        let tick = rect(x + 14, y + 11, 19, 19);
+        self.g.panel(tick, 5, if on { tone() } else { 0x6d6879 });
+        if on {
+            self.g.glyph(tick, 0xe73e, 12, WHITE);
+        } else {
+            self.g.panel(rect(x + 16, y + 13, 15, 15), 4, CARD);
+        }
+    }
+    unsafe fn import(&mut self) {
+        use import::Step;
+        let m = import::menu();
+        let (head, foot) = IMPORT;
+        let (x, w) = (self.x, self.w);
+        self.clip = Some((px(head), px(self.h - foot)));
+        let mut y = head - self.s.scroll;
+        for (i, s) in m.sources.iter().enumerate() {
+            let on = m.at == i;
+            let r = rect(x, y, w, 38);
+            let hot = self.hit(r, Click::ImportPick(i));
+            self.g.panel(r, 9, if on { tone() } else if hot { 0x30283e } else { CARD });
+            self.g.glyph(rect(x + 8, y, 30, 38), 0xe774, 15, if on { WHITE } else { MUTED });
+            text(self.dc, rect(x + 46, y, w - 90, 37), &s.name, 14, 600, WHITE, false);
+            if on {
+                self.g.glyph(rect(x + w - 38, y, 30, 38), 0xe73e, 13, WHITE);
+            }
+            y += 42;
+        }
+        let tall = m.sources.len() as i32 * 42;
+        if m.sources.is_empty() {
+            text(self.dc, rect(x + 4, y, w, 32), "No other browser was found on this PC.", 14, 400, MUTED, false);
+        }
+        self.frame(head, foot);
+        text(self.dc, rect(x + 6, 12, w - 50, 38), "Import from another browser", 18, 650, WHITE, false);
+        self.button_icon(rect(x + w - 32, 14, 32, 32), 0xe711, Click::Hide);
+        y = self.h - foot + 6;
+        self.g.panel(rect(x, y, w, 88), 10, CARD);
+        for (what, name) in [(import::BOOKMARKS, "Bookmarks"), (import::HISTORY, "Browsing history")] {
+            let r = rect(x + 4, y + 3, w - 8, 41);
+            if self.hit(r, Click::ImportTick(what)) {
+                self.g.panel(r, 8, 0x2a2438);
+            }
+            self.tick(y + 2, m.what & what != 0);
+            text(self.dc, rect(x + 46, y + 3, w - 60, 40), name, 14, 550, WHITE, false);
+            y += 41;
+        }
+        y += 12;
+        let (note, done) = match &m.step {
+            Step::Choose => ("A copy is read. Nothing changes in the other browser.", false),
+            Step::Working => ("Importing…", false),
+            Step::Finished(s) => (s.as_str(), true),
+        };
+        text(self.dc, rect(x + 6, y, w - 8, 26), note, 13, 450, if done { accent() } else { MUTED }, false);
+        y = self.h - 50;
+        let half = (w - 10) / 2;
+        self.button(rect(x, y, half, 36), if done { "Done" } else { "Cancel" }, Click::Hide, done);
+        let r = rect(x + half + 10, y, half, 36);
+        if !m.sources.is_empty() && m.what != 0 && m.step == Step::Choose {
+            self.button(r, "Import", Click::ImportStart, true);
+        } else {
+            self.g.panel(r, 9, 0x2a2733);
+            text(self.dc, r, "Import", 14, 600, 0x7d778b, true);
+        }
+        self.scrolls(tall, head, foot);
+    }
     unsafe fn clear_data(&mut self) {
         use clear::Step;
         let m = clear::menu();
@@ -1257,7 +1350,7 @@ impl Draw<'_> {
             (true, _) if private() => ["Private windows always delete everything.", ""],
             (true, _) => [
                 "This happens when the last ViewZero window closes.",
-                "Permissions and Shields changes are always forgotten on exit.",
+                "Permissions stay. Shields changes are always forgotten on exit.",
             ],
             (_, Step::Working) => ["Deleting…", ""],
             (_, Step::Finished) => ["Deleted from this PC.", ""],
@@ -2046,6 +2139,15 @@ impl Draw<'_> {
                         "When off, WebView2 uses its default download location.",
                     );
                 }
+                if !private() {
+                    self.option(
+                        "Import from another browser",
+                        "Bring your bookmarks and history from Brave, Chrome, Edge, Firefox and others.",
+                        "Import",
+                        Click::ImportOpen(import::BOOKMARKS | import::HISTORY),
+                        false,
+                    );
+                }
                 self.option(
                     "Timed private window",
                     "Automatically closes after 15 minutes. Unsaved forms will be lost.",
@@ -2061,8 +2163,8 @@ impl Draw<'_> {
                     false,
                 );
                 self.caption("Privacy defaults");
-                self.info("Access is granted per site and forgotten when the window closes.");
-                self.info("Notifications and external application launches are blocked.");
+                self.info("Access is granted per site. You can change it at the left of the address.");
+                self.info("Notifications are blocked unless you allow them for a site.");
                 self.info("DNS resolution is managed by the operating system and WebView2.");
                 self.info("Private windows skip saved history and download records.");
             }
@@ -2248,10 +2350,15 @@ impl Draw<'_> {
         let query = self.s.filter.to_lowercase();
         let history = self.s.page == History;
         let wide = if history { 172 } else { 115 };
-        self.g.panel(rect(x, self.y, w - wide - 12, 35), 9, CARD);
+        let extra = if download { 0 } else { 92 };
+        if !download {
+            let what = if history { import::HISTORY } else { import::BOOKMARKS };
+            self.button(rect(x + w - wide - 90, self.y, 82, 35), "Import", Click::ImportOpen(what), false);
+        }
+        self.g.panel(rect(x, self.y, w - wide - extra - 12, 35), 9, CARD);
         text(
             self.dc,
-            rect(x + 14, self.y, w - wide - 41, 35),
+            rect(x + 14, self.y, w - wide - extra - 41, 35),
             if query.is_empty() {
                 "Type to filter this list…"
             } else {
@@ -2272,7 +2379,10 @@ impl Draw<'_> {
         let mut found = false;
         for i in 0..self.s.items.len() {
             let r = &self.s.items[i];
-            if !query.is_empty() && !r[1].to_lowercase().contains(&query) {
+            if !query.is_empty()
+                && !r[1].to_lowercase().contains(&query)
+                && !r[3].to_lowercase().contains(&query)
+            {
                 continue;
             }
             found = true;
@@ -2294,7 +2404,8 @@ impl Draw<'_> {
                     name.to_string_lossy().into_owned(),
                     format!("{date}   ·   {}", folder.display()),
                 ),
-                _ => (value.clone(), date),
+                _ if r[3].is_empty() => (value.clone(), date),
+                _ => (r[3].clone(), format!("{date}   ·   {value}")),
             };
             let end = if download { 193 } else { 64 };
             let hot = self.hit(rect(x, y, w - end, 58), action);
