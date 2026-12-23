@@ -52,6 +52,8 @@ fn post(e: Event) {
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "vault.rs"]
+mod vault;
 #[path = "import.rs"]
 mod import;
 #[path = "permit.rs"]

@@ -32,6 +32,8 @@ windows = { version = "0.62", features = [
 # The sound callback in record.rs is generated code that refers to this name.
 windows-core = "0.62"
 webview2-com = "0.39.1"
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+zeroize = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -47,3 +49,13 @@ codegen-units = 1
 lto = true
 panic = "abort"
 strip = true
+
+# The key for saved passwords needs the speed. A slow one would allow less work.
+[profile.release.package.argon2]
+opt-level = 3
+[profile.release.package.blake2]
+opt-level = 3
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
