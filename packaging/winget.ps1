@@ -1,5 +1,5 @@
 # Writes the three winget files for a published release and checks them.
-# Run: powershell -ExecutionPolicy Bypass -File packaging\winget.ps1 -Version 0.4.4
+# Run: powershell -ExecutionPolicy Bypass -File packaging\winget.ps1 -Version 0.4.5
 param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version)
 $ErrorActionPreference = 'Stop'
 $id = 'infinite667.ViewZero'

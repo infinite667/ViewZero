@@ -45,10 +45,12 @@ struct State {
     form: Form,
     shown: Option<u64>,
     copied: u32,
+    // The tab that the question after a sign-in belongs to.
+    tab: u64,
 }
 thread_local! {
     static STATE: RefCell<State> = const { RefCell::new(State {
-        vault: None, list: vec![], busy: false, note: String::new(), form: Form::None, shown: None, copied: 0,
+        vault: None, list: vec![], busy: false, note: String::new(), form: Form::None, shown: None, copied: 0, tab: 0,
     }) };
 }
 enum Job {
@@ -71,6 +73,10 @@ fn words(f: Fault) -> &'static str {
 pub fn exists() -> bool {
     vault::file().exists()
 }
+// Someone who turned the question off can still fill in what is saved.
+pub fn wanted() -> bool {
+    store::pref("passwords") || exists()
+}
 fn unlocked() -> bool {
     STATE.with_borrow(|s| s.vault.is_some())
 }
@@ -85,9 +91,16 @@ fn matching(site: &str) -> Vec<Entry> {
     list.sort_by_key(|e| std::cmp::Reverse(e.changed));
     list
 }
+// A form for a new password often has no name in it. One saved account is a safe guess.
+fn name_of(t: &login::Typed) -> String {
+    match &matching(&t.site)[..] {
+        [one] if t.user.is_empty() => one.user.clone(),
+        _ => t.user.clone(),
+    }
+}
 // Shown in the address bar for a page with a sign-in form.
 pub fn key() -> bool {
-    if !store::pref("passwords") {
+    if !wanted() {
         return false;
     }
     match login::front() {
@@ -175,7 +188,7 @@ pub fn reload() {
                 }
             }
         } else if page == SaveLogin {
-            add_field(&login::waiting().map_or(String::new(), |t| t.user.clone()), false, 300);
+            add_field(&login::waiting().map_or(String::new(), |t| name_of(&t)), false, 300);
         } else if page == Passwords {
             match form {
                 Form::None => {}
@@ -283,12 +296,13 @@ pub fn offer(id: usize) {
         return;
     }
     say("");
+    STATE.with_borrow_mut(|s| s.tab = front);
     open(SaveLogin);
 }
 fn save() {
     let Some(t) = login::waiting() else { return };
     let win = field(0);
-    let user = if win.is_null() || !unlocked() { t.user.clone() } else { field_text(0).trim().to_owned() };
+    let user = if win.is_null() || !unlocked() { name_of(&t) } else { field_text(0).trim().to_owned() };
     if change(|l| {
         keep(l, &t.site, &user, &t.pass, now());
     }) {
@@ -304,20 +318,24 @@ pub fn height(page: Page) -> i32 {
     let (open, note) = STATE.with_borrow(|s| (s.vault.is_some(), !s.note.is_empty()));
     let more = if note { 26 } else { 0 };
     if page == SaveLogin {
-        return more + if open { 214 } else if exists() { 236 } else { 196 };
+        return more + if open { 214 } else if exists() { 190 } else { 168 };
     }
     let site = login::front().unwrap_or_default();
     more + match (exists(), open) {
         (false, _) => 172,
         (_, false) => 190,
-        _ => 62 + (matching(&site.0).len().clamp(1, 5) as i32) * 52 + 14 + 96,
+        _ => 62 + (matching(&site.0).len().clamp(1, 5) as i32) * 52 + 14 + if site.1 == 2 { 96 } else { 54 },
     }
 }
 
 // The question belongs to the page that was in front.
 pub fn page_changed() {
-    if UI.with_borrow(|s| s.page == Logins) {
-        hide();
+    let front = SCREEN.with_borrow(|s| s.page);
+    let other = STATE.with_borrow(|s| s.tab != front);
+    match UI.with_borrow(|s| s.page) {
+        Logins => hide(),
+        SaveLogin if other => act(Act::Later),
+        _ => {}
     }
 }
 
@@ -514,12 +532,14 @@ fn choose(save: bool, name: &str, filter: &str) -> Option<std::path::PathBuf> {
     let mut path = wide(name);
     path.resize(32768, 0);
     let filter = wide(filter);
+    let kind = wide("vault");
     let mut d = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: hwnd(),
         lpstrFile: path.as_mut_ptr(),
         nMaxFile: path.len() as u32,
         lpstrFilter: filter.as_ptr(),
+        lpstrDefExt: if save { kind.as_ptr() } else { null() },
         Flags: OFN_PATHMUSTEXIST
             | OFN_NOCHANGEDIR
             | OFN_EXPLORER
@@ -725,7 +745,7 @@ impl Draw<'_> {
     pub unsafe fn save_login(&mut self) {
         let Some(t) = login::waiting() else { return };
         let open = unlocked();
-        let same = matching(&t.site).iter().any(|e| e.user == t.user);
+        let same = matching(&t.site).iter().any(|e| e.user == name_of(&t));
         self.head(if same { "Update this password?" } else { "Save this password?" }, permit::name(&t.site));
         let (x, w) = (self.x, self.w);
         if !exists() {
@@ -750,7 +770,7 @@ impl Draw<'_> {
         let y = if !open && exists() { self.y + 10 } else { self.y };
         let (label, act) = match (exists(), open) {
             (false, _) => ("Set up", Act::Manage),
-            (_, false) => ("Unlock", Act::Unlock),
+            (_, false) => ("Save", Act::Unlock),
             _ => (if same { "Update" } else { "Save" }, Act::Save),
         };
         self.button(rect(x, y, third, 36), label, Click::Vault(act), true);

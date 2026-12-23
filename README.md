@@ -26,6 +26,7 @@
 - [Platform Support](#platform-support)
 - [Installation](#installation)
 - [Extensions](#extensions)
+- [Passwords](#passwords)
 - [Torrents](#torrents)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
 - [Architecture](#architecture)
@@ -69,7 +70,10 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Ad and Tracker Blocking | Blocks known ad and tracking addresses |
 | Tab Protection | Stops a page from turning your tab into an ad |
 | HTTPS First | Tries the secure address first and warns when a site has none |
-| Site Permissions | Asks before a site uses your camera or microphone |
+| Passwords | Saves them encrypted behind a master password and fills them in |
+| Tab Groups | Named, coloured groups that fold, with pinned and muted tabs |
+| Import | Brings bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera and Firefox |
+| Site Permissions | Asks before a site uses your camera or microphone, and lets you decide for each site |
 | Clear browsing data | Deletes history, cookies, cache and more by time, or on every exit |
 | What's new | Lists the changes of every version you skipped after an update |
 | Suggestions | Shows history, bookmarks and searches as you type an address |
@@ -98,6 +102,9 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Full EasyList and EasyPrivacy | ✓ | | |
 | Downloads | ✓ | | |
 | Delete data by time or on exit | ✓ | | |
+| Passwords | ✓ | | |
+| Tab groups | ✓ | | |
+| Import from other browsers | ✓ | | |
 | Extensions | ✓ | | |
 | Torrents | ✓ | | |
 | Updates inside the browser | ✓ | | |
@@ -131,6 +138,15 @@ ViewZero for Windows can use Chrome extensions.
 4. Read what the extension can access, then press "Add extension".
 
 The same page turns extensions on and off, opens them, looks for updates and removes them. Extensions do not run in private windows. The web engine lacks some parts of Chrome, so not every extension works.
+
+## Passwords
+
+ViewZero for Windows can save your passwords. Choose a master password once, on the Passwords page in Settings. After a sign-in ViewZero asks whether to save it. The key in the address bar fills it in later.
+
+- AES-256-GCM encrypts the passwords. Quantum computers are not expected to break 256-bit keys.
+- Argon2id turns the master password into a key. Each guess costs 256 MB of memory and about a second.
+- The file is also tied to your Windows account. A backup opens on another PC with the master password.
+- Nobody can recover a forgotten master password.
 
 ## Torrents
 

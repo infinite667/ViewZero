@@ -36,7 +36,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - Tab restore is optional. It saves up to 60 distinct addresses from the last normal window closed. Only the first is loaded immediately. Clearing profile data turns off restore and clears the saved list. Browser data lives under `%LOCALAPPDATA%\ViewZero`. The local history database contains unencrypted addresses. It is not a secure vault.
 - Tabs unused for 30 minutes unload, unless they play audio or hold typed text in the main page. Text typed inside an embedded frame is not detected.
 - HTTP addresses are tried over HTTPS first. ViewZero asks before opening a site without encryption. Local addresses are exempt.
-- Sites can ask for the camera, microphone, location and clipboard. An answer lasts until the window closes. All other permissions are blocked.
+- Sites can ask for the camera, microphone, location and clipboard. An answer lasts until the window closes, unless you choose Allow or Block for the site in the site menu. Kinds of access that the site menu does not list are blocked.
 - Popups that follow a click open in a tab and keep their link to the page that opened them. Other popups are blocked, and so are popups that the filter lists name.
 - ViewZero for Windows looks for a new version on GitHub at launch and on the About page. It installs one only after you agree, and only if the file matches the SHA-256 that GitHub lists. You can turn off the check at launch. The Linux and Mac versions do not update themselves yet.
 - A blocked request fails like a lost connection, so a page cannot take our answer as a sign that it got through.
@@ -64,7 +64,34 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - ViewZero checks that each file is signed with the key that belongs to the extension's id, and adds nothing before you agree. An update asks again.
 - ViewZero adds a small script to each extension, so that it finds the tab in front. The script is `src/extension.js`.
 - An extension that only works when its own toolbar button is pressed, without a window, cannot be started. An extension that asks for access to a page only at that moment does not get it.
-- Updates are not automatic. Press "Look for updates".
+- At each start ViewZero asks the Chrome Web Store whether newer versions exist, which tells the store the ids and versions of your extensions. A dot on the Extensions button shows that there are some. Nothing is downloaded before you press "Update". You can turn the check off on the About page.
+
+## Passwords
+
+- Windows only. The file is `%LOCALAPPDATA%\ViewZero\passwords.vault`. ViewZero itself cannot open it without the master password.
+- A random 256-bit key encrypts the list with AES-256-GCM, through the cryptography of Windows. That key is itself encrypted with a key made from the master password by Argon2id, with 256 MB of memory and three passes. A random secret that Windows protects for your account is part of the input, so a copy of the file is useless on its own. The length of the file is rounded up, so it says little about how many passwords there are.
+- Post-quantum methods such as ML-KEM protect keys that two computers exchange. Nothing is exchanged here. Symmetric encryption with 256-bit keys is what NIST uses as its highest reference level against quantum computers.
+- It locks after 10 minutes without use of the PC, when Windows locks and when ViewZero closes. "Stay unlocked" turns the first two off. While it is unlocked, a program that controls your Windows account could read the passwords from memory. No password manager can prevent that.
+- ViewZero offers and fills passwords only on HTTPS pages and on localhost, only in the main page and not in frames, and only on the exact site they were saved for. "www." makes no difference. It never fills anything before you press "Fill in".
+- The script that finds sign-in forms is `src/login.js`. It runs in a world of its own that the page cannot see. It is not loaded when "Offer to save passwords" is off and nothing is saved.
+- A copied password stays out of the clipboard history and leaves the clipboard after 30 seconds.
+- "Import" reads the CSV file that other browsers export. That file is not encrypted, so delete it afterwards. "Back up" writes an encrypted file that opens on any PC with the master password.
+- Clearing browsing data keeps saved passwords.
+
+## Importing
+
+- ViewZero reads bookmarks and history from Brave, Chrome, Edge, Vivaldi, Chromium, Opera, Opera GX and Firefox, from every profile. It works on a temporary copy and changes nothing in the other browser.
+- It takes the newest 3,000 pages of history. Bookmark folders become one list.
+
+## Tabs
+
+- Drag a tab to move it, or onto a group to add it. Right-click it to pin, mute, duplicate or group it. A click on the name of a group folds it, and a right-click changes its name and colour.
+- Groups and pinned tabs come back with "Restore tabs".
+
+## Site menu
+
+- It shows how the page is encrypted, its certificate, its cookies and stored data, and 16 permissions that you can allow or block for the site.
+- It lists only what the web engine lets ViewZero enforce. USB, serial, virtual reality and similar access stay blocked everywhere.
 
 ## Torrents
 

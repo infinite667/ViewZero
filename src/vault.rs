@@ -159,7 +159,7 @@ impl Head {
             Some(a.to_vec())
         };
         let mut rest = b.strip_prefix(MAGIC)?;
-        let mut number = |b: &mut &[u8]| Some(u32::from_le_bytes(part(b, 4)?.try_into().ok()?));
+        let number = |b: &mut &[u8]| Some(u32::from_le_bytes(part(b, 4)?.try_into().ok()?));
         let (memory, passes) = (number(&mut rest)?, number(&mut rest)?);
         // A changed file must not ask for all the memory of the PC, or for too little work.
         if !(19 * 1024..=1024 * 1024).contains(&memory) || !(1..=20).contains(&passes) {

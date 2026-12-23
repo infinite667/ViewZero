@@ -55,7 +55,7 @@ fn call(web: &ICoreWebView2, method: &str, p: serde_json::Value, done: impl FnOn
 // The usual ways to talk to a page can be seen by the page, and some sites take a browser
 // that uses them for a robot. This one only waits for an answer inside the separate world.
 pub fn attach(web: &ICoreWebView2, id: u64) {
-    if !store::pref("passwords") {
+    if !panel::passwords::wanted() {
         return;
     }
     let page = web.clone();

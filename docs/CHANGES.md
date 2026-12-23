@@ -2,6 +2,16 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.4.5
+
+- Passwords: ViewZero can save your passwords, encrypted on this PC behind a master password. The key in the address bar fills them in.
+- Import: Bring bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera or Firefox. Open it from Bookmarks, History or Privacy.
+- Tab groups: Put tabs in named, coloured groups that fold. You can also drag, pin and mute tabs, and see the icon of each site.
+- Site menu: Press the left end of the address to see the connection, cookies, certificate and permissions of a site.
+- Extension updates: ViewZero looks for new versions at each start and shows a dot on the Extensions button. It asks before it installs one.
+- Shields menu: It is smaller now and scrolls.
+- Small windows: Menus no longer reach past the window. They scroll instead.
+
 ## 0.4.4
 
 - Suggestions: The address bar shows your history, bookmarks and searches as you type. Turn off online search suggestions in Privacy.

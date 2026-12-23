@@ -1,6 +1,8 @@
 // Runs apart from the page, so the page can neither see nor call any of this.
 (() => {
-  if (window !== top || window.vzFill || !/^https?:$/.test(location.protocol)) return;
+  if (window !== top || !/^https?:$/.test(location.protocol)) return;
+  // Back and forward can bring a page back that has this already.
+  if (window.vzHello) return window.vzHello();
   // The browser asks for the next report and waits for the answer.
   const queue = [];
   let wake;
@@ -88,6 +90,11 @@
     const to = fresh.length ? fresh : list.length > 2 ? list.slice(1) : list;
     to.forEach((e) => set(e, pass));
     return !!to.length;
+  };
+  window.vzHello = () => {
+    send("page");
+    last = undefined;
+    report();
   };
   send("page");
   const begin = () => {
