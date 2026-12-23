@@ -997,7 +997,9 @@ mod tests {
         assert!(gained(&all, &one).is_empty() && gained(&one, &one).is_empty());
         assert_eq!(gained(&one, &two), ["Read and change everything on b.com"]);
         assert_eq!(gained(&one, &all), ["Read and change everything on all websites"]);
-        assert_eq!(gained(&one, &m), Vec::<String>::new());
+        // All parts of a site are more than the one address.
+        assert_eq!(gained(&one, &m), ["Read and change everything on a.com"]);
+        assert!(gained(&m, &m).is_empty());
         assert_eq!(gained(&one, &serde_json::json!({"permissions": ["cookies"]})), ["Read cookies, which keep you signed in"]);
         assert_eq!(base64(b"ab"), "YWI=");
         assert_eq!(base64(b"abc"), "YWJj");
