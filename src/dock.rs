@@ -30,6 +30,47 @@ fn at_front() -> Option<HWND> {
     let id = front();
     ALL.with_borrow(|a| a.iter().find(|t| t.tab == id).map(|t| t.win))
 }
+// The tools start with an advertising page of their maker. Their own settings turn it off, and
+// those are in a file that the engine reads when it starts. Done once for each profile.
+pub fn no_welcome(engine: &std::path::Path) {
+    let folder = engine.join("EBWebView").join("Default");
+    let file = folder.join("Preferences");
+    let mut all: serde_json::Value = match std::fs::read(&file) {
+        Ok(text) => match serde_json::from_slice(&text) {
+            Ok(v) => v,
+            // Never touch what this cannot read.
+            Err(_) => return,
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(_) => return,
+    };
+    if !quiet(&mut all) || std::fs::create_dir_all(&folder).is_err() {
+        return;
+    }
+    let new = folder.join("Preferences.viewzero");
+    if std::fs::write(&new, all.to_string()).is_err() || std::fs::rename(&new, &file).is_err() {
+        let _ = std::fs::remove_file(new);
+    }
+}
+fn quiet(all: &mut serde_json::Value) -> bool {
+    let Some(top) = all.as_object_mut() else { return false };
+    let tools = top.entry("devtools").or_insert_with(|| serde_json::json!({}));
+    let Some(tools) = tools.as_object_mut() else { return false };
+    let own = tools.entry("preferences").or_insert_with(|| serde_json::json!({}));
+    let Some(own) = own.as_object_mut() else { return false };
+    const SHOW: &str = "welcome.show-welcome-tab";
+    if own.get(SHOW).is_some_and(|v| v == "false") {
+        return false;
+    }
+    own.insert(SHOW.into(), "false".into());
+    // Every value is text that holds JSON.
+    let open = own.get("closeable-tabs").and_then(|v| serde_json::from_str(v.as_str()?).ok());
+    let mut open: serde_json::Value = open.unwrap_or_else(|| serde_json::json!({}));
+    open["welcome"] = false.into();
+    own.insert("closeable-tabs".into(), open.to_string().into());
+    own.insert("panel-selected-tab".into(), "\"elements\"".into());
+    true
+}
 // How wide the tools are now, with the edge to drag. Zero when they are not at the side.
 pub fn width() -> i32 {
     if site::full() || at_front().is_none() {
@@ -230,5 +271,22 @@ impl Screen {
         text(dc, rect(x + 16, BAR, wide - 90, HEAD), "Developer tools", 13, 600, 0xd6d2e1, false);
         self.button(g, rect(w - 70, BAR + 2, 30, 28), Action::Run(Utility(LOOSE)), 0xe8a7, 13);
         self.button(g, rect(w - 37, BAR + 2, 30, 28), Action::Run(Utility(SHUT)), 0xe711, 12);
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::quiet;
+    use serde_json::json;
+    #[test]
+    fn turns_the_welcome_page_off_once() {
+        let mut new = json!({});
+        assert!(quiet(&mut new) && !quiet(&mut new));
+        let mut old = json!({"profile": {"n": 1}, "devtools": {"preferences": {"closeable-tabs": "{\"network\":true,\"welcome\":true}"}}});
+        assert!(quiet(&mut old));
+        let own = &old["devtools"]["preferences"];
+        let tabs: serde_json::Value = serde_json::from_str(own["closeable-tabs"].as_str().unwrap()).unwrap();
+        assert_eq!(tabs, json!({"network": true, "welcome": false}));
+        assert_eq!((&own["welcome.show-welcome-tab"], &old["profile"]["n"]), (&json!("false"), &json!(1)));
+        assert!(!quiet(&mut json!([])));
     }
 }

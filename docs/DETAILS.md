@@ -95,6 +95,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 
 - F12, "Inspect" and "Open console" open them at the right side of the page. Each tab has its own. Drag the edge to change the width. The two buttons above them open a window of their own or close them.
 - The tools are Microsoft's, from WebView2, which only offers them as a separate window. ViewZero attaches that window to its own. Turn this off in Appearance with "Developer tools at the side".
+- ViewZero turns off their welcome page and the buttons that send parts of the page to Microsoft Copilot.
 
 ## Site menu
 

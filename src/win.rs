@@ -430,13 +430,14 @@ pub fn create(id: u64) {
 // The engine searches the local network for screens to cast to, and calls hide the local
 // address behind a name that is announced there. Both make Windows Firewall ask about public
 // and private networks. Without them, calls leave out the local address altogether.
+// The last two are the buttons of the developer tools that send the page to an online assistant.
 fn engine_options() -> ICoreWebView2EnvironmentOptions {
     let o = CoreWebView2EnvironmentOptions::default();
     unsafe {
         // Every window has to ask for the same, because they share one engine.
         o.set_are_browser_extensions_enabled(true);
         o.set_additional_browser_arguments(
-            "--disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns --force-webrtc-ip-handling-policy=default_public_interface_only --webrtc-ip-handling-policy=default_public_interface_only".into(),
+            "--disable-features=MediaRouter,WebRtcHideLocalIpsWithMdns,msEdgeCSSCopilot,msEdgeAIExplainConsoleError --force-webrtc-ip-handling-policy=default_public_interface_only --webrtc-ip-handling-policy=default_public_interface_only".into(),
         );
     }
     o.into()
@@ -454,6 +455,7 @@ fn warm() {
     let path = std::path::PathBuf::from(dir)
         .join("ViewZero")
         .join("WebView2");
+    dock::no_welcome(&path);
     let cb = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(|_, e| {
         complete(e);
         Ok(())
