@@ -80,6 +80,25 @@ fn wait(exe: &Path, report: &dyn Fn(&str)) {
 pub fn installed() -> bool {
     folder().is_ok_and(|f| f.join("ViewZero.exe").exists())
 }
+// The version that is installed before this setup changes it.
+#[cfg(not(feature = "remover"))]
+fn previous() -> Option<String> {
+    let mut buf = [0u16; 32];
+    let mut size = 64;
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(UNINSTALL).as_ptr(),
+            wide("DisplayVersion").as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    let n = buf.iter().position(|c| *c == 0)?;
+    (code == 0 && n > 0).then(|| String::from_utf16_lossy(&buf[..n]))
+}
 fn set(path: &str, name: &str, value: &str) -> Result<(), String> {
     if rehearsal().is_some() {
         return Ok(());
@@ -348,6 +367,10 @@ pub fn install(
             shortcut(&place.join("ViewZero.lnk"), &exe)
                 .map_err(|e| format!("Could not create a shortcut: {}", e.message()))?;
         }
+    }
+    // The browser lists what changed since this version when it starts.
+    if let Some(old) = previous() {
+        set(UNINSTALL, "PreviousVersion", &old)?;
     }
     let exe = exe.to_string_lossy();
     let quoted = format!("\"{}\"", remover.display());

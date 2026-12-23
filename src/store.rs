@@ -147,6 +147,13 @@ pub fn pref(name: &str) -> bool {
         |r| r[0] == "1",
     )
 }
+pub fn number(name: &str) -> Option<i64> {
+    let sql = format!("SELECT enabled FROM preferences WHERE name={}", quote(name));
+    query(&sql).first()?[0].parse().ok()
+}
+pub fn put(name: &str, n: i64) {
+    query(&format!("INSERT OR REPLACE INTO preferences VALUES({},{n})", quote(name)));
+}
 pub fn flip(name: &str) {
     query(&format!(
         "INSERT OR REPLACE INTO preferences VALUES({},{})",

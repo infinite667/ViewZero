@@ -71,6 +71,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | HTTPS First | Tries the secure address first and warns when a site has none |
 | Site Permissions | Asks before a site uses your camera or microphone |
 | Clear browsing data | Deletes history, cookies, cache and more by time, or on every exit |
+| What's new | Lists the changes of every version you skipped after an update |
 | Suggestions | Shows history, bookmarks and searches as you type an address |
 | Extensions | Adds Chrome extensions from the Chrome Web Store |
 | Torrents | Asks what to do with a magnet link, and can download it |

@@ -49,7 +49,7 @@ fn set(window: usize, next: State, event: usize) {
         PostMessageW(window as HWND, CHANGED, event, 0);
     }
 }
-fn numbers(version: &str) -> Option<[u32; 3]> {
+pub fn numbers(version: &str) -> Option<[u32; 3]> {
     let mut parts = version.split('.');
     let mut next = || {
         let p = parts.next()?;

@@ -52,6 +52,8 @@ fn post(e: Event) {
 
 #[path = "actions.rs"]
 mod actions;
+#[path = "notes.rs"]
+mod notes;
 #[path = "suggest.rs"]
 mod suggest;
 #[path = "clear.rs"]
@@ -796,11 +798,13 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             }
             suggest::hide();
             if wp != SIZE_MINIMIZED as usize {
+                panel::place_notes();
                 layout();
             }
         }
         WM_MOVE => {
             suggest::hide();
+            panel::place_notes();
             if let Some(c) = SCREEN.with_borrow(|s| s.controller.clone()) {
                 let _ = c.NotifyParentWindowPositionChanged();
             }
@@ -1076,6 +1080,9 @@ pub fn run() {
             SetFocus(SEARCH.get());
         }
         update::check(true);
+        if let Some(old) = notes::updated() {
+            panel::notes(old);
+        }
         actions::metrics();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

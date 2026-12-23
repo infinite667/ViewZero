@@ -19,6 +19,8 @@ pub enum Page {
     ClearData,
     // The question before an extension is added.
     NewExtension,
+    // What changed since the last version.
+    Notes,
     Shield,
     Appearance,
     Performance,
@@ -105,6 +107,7 @@ enum Click {
     ExtToggle(String),
     ExtRemove(String),
     ExtUpdate,
+    News,
     ExtYes,
     TorrentHere,
     TorrentNo,
@@ -124,6 +127,8 @@ struct Panel {
     filter: String,
     entries: Vec<site::Entry>,
     stamp: Option<Instant>,
+    // The version that the notes start after.
+    since: i64,
 }
 thread_local! {static UI:RefCell<Panel>=RefCell::default();}
 // The button on the page of the Chrome Web Store.
@@ -323,6 +328,68 @@ pub fn open(p: Page) {
         show(p, pos, px(pw), px(ph), vec![]);
     }
 }
+const NOTES: (i32, i32) = (66, 62);
+// Opens what changed after the version `old`. Zero lists every version.
+pub fn notes(old: i64) {
+    unsafe {
+        hide();
+        let (at, w, h) = notes_place(old);
+        show(Notes, at, w, h, vec![]);
+        UI.with_borrow_mut(|s| s.since = old);
+        refresh();
+    }
+}
+// In the middle of the browser window, as tall as its text while that fits.
+unsafe fn notes_place(old: i64) -> (POINT, i32, i32) {
+    let (w, h) = dimensions();
+    let dc = GetDC(hwnd());
+    let tall = NOTES.0 + notes_text(dc, old, 26, 0, 520 - 52, false) + NOTES.1;
+    ReleaseDC(hwnd(), dc);
+    let tall = tall.min(h - BAR - 28).min(560);
+    let mut at = POINT { x: px((w - 520) / 2), y: px(BAR + (h - BAR - tall) / 3) };
+    ClientToScreen(hwnd(), &mut at);
+    (at, px(520), px(tall))
+}
+// The notes stay open while the person uses the browser, so they follow its window.
+pub fn place_notes() {
+    let (win, page, old) = UI.with_borrow(|s| (s.win, s.page, s.since));
+    if !win.is_null() && page == Notes {
+        unsafe {
+            let (at, w, h) = notes_place(old);
+            SetWindowPos(win, null_mut(), at.x, at.y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            InvalidateRect(win, null(), 0);
+        }
+    }
+}
+// Returns the height of the text, and draws it when asked to.
+unsafe fn wrapped(dc: HDC, x: i32, y: i32, w: i32, s: &str, look: (i32, i32, u32), draw: bool) -> i32 {
+    let f = darkus::font(look.0, look.1);
+    let old = SelectObject(dc, f);
+    let mut words = wide(s);
+    let mut r = rect(x, y, w, 0);
+    let flags = DT_WORDBREAK | DT_NOPREFIX;
+    DrawTextW(dc, words.as_mut_ptr(), -1, &mut r, flags | DT_CALCRECT);
+    if draw {
+        r.right = px(x + w);
+        SetTextColor(dc, rgb(look.2));
+        DrawTextW(dc, words.as_mut_ptr(), -1, &mut r, flags);
+    }
+    SelectObject(dc, old);
+    DeleteObject(f);
+    (r.bottom - r.top) * 96 / SCALE.get() + 1
+}
+unsafe fn notes_text(dc: HDC, old: i64, x: i32, top: i32, w: i32, draw: bool) -> i32 {
+    let mut y = top;
+    for v in notes::since(old) {
+        y += wrapped(dc, x, y, w, &format!("Version {}", v.number), (15, 650, accent()), draw) + 6;
+        for (title, about) in v.changes {
+            y += wrapped(dc, x, y, w, title, (14, 600, WHITE), draw) + 1;
+            y += wrapped(dc, x, y, w, about, (13, 400, MUTED), draw) + 9;
+        }
+        y += 8;
+    }
+    y - top
+}
 unsafe fn show(p: Page, pos: POINT, w: i32, h: i32, entries: Vec<site::Entry>) {
         let win = CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -476,6 +543,10 @@ fn click(c: Click) {
                 InvalidateRect(EDIT.get(), null(), 1);
                 InvalidateRect(SEARCH.get(), null(), 1);
             }
+        }
+        Click::News => {
+            notes(0);
+            return;
         }
         Click::Update => lists::start(true),
         Click::CheckApp => update::again(),
@@ -650,6 +721,8 @@ fn ext_page(id: &str, page: fn(&extension::Extension) -> Option<String>, large: 
 unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         WM_ACTIVATE if w & 65535 == 0
+            // The person may want to read these beside the page.
+            && UI.with_borrow(|s| s.win != win || s.page != Notes)
             && !(cfg!(debug_assertions) && std::env::var_os("VZ_KEEP_OPEN").is_some()) => {
             PostMessageW(win, WM_CLOSE, 0, 0);
         }
@@ -841,6 +914,7 @@ impl Panel {
             ClearData => d.clear_data(),
             Extensions => d.extensions(),
             NewExtension => d.new_extension(),
+            Notes => d.notes(),
             Shield => d.shield(),
             _ => d.dashboard(w),
         }
@@ -1121,6 +1195,20 @@ impl Draw<'_> {
             text(self.dc, r, note, 13, 400, if done { accent() } else { MUTED }, false);
         }
         y + 42
+    }
+    unsafe fn notes(&mut self) {
+        let (head, foot) = NOTES;
+        let w = self.w - 28;
+        let tall = notes_text(self.dc, self.s.since, 26, head - self.s.scroll, w, true);
+        self.frame(head, foot);
+        self.g.mark(24, 18, 30);
+        text(self.dc, rect(66, 14, w - 40, 38), "What's new in ViewZero", 20, 650, WHITE, false);
+        if self.s.since > 0 {
+            let line = format!("Updated from {} to {}", notes::name(self.s.since), update::CURRENT);
+            text(self.dc, rect(26, self.h - 50, w - 140, 36), &line, 13, 400, MUTED, false);
+        }
+        self.button(rect(self.w + 24 - 146, self.h - 50, 120, 36), "Got it", Click::Hide, true);
+        self.scrolls(tall, head, foot);
     }
     unsafe fn new_extension(&mut self) {
         let Some(e) = extension::asked() else { return };
@@ -1769,6 +1857,13 @@ impl Draw<'_> {
                     "   ·   Made by Murat Mehmeti"
                 ));
                 self.version();
+                self.option(
+                    "What's new",
+                    "The changes in every version of ViewZero.",
+                    "Show",
+                    Click::News,
+                    false,
+                );
                 if !private() {
                     self.option(
                         "Default browser",
