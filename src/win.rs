@@ -1001,7 +1001,6 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 dispatch(Event::Sweep(std::time::Duration::from_secs(UNLOAD_AFTER)));
             }
         }
-        WM_TIMER if wp == protection::LATER_TIMER => protection::later(),
         WM_TIMER if wp == site::NOTICE_TIMER => site::end_notice(),
         WM_COPYDATA => return site::receive(lp),
         site::PROMPT => site::prompts(),

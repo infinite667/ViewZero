@@ -41,7 +41,10 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - ViewZero for Windows looks for a new version on GitHub at launch and on the About page. It installs one only after you agree, and only if the file matches the SHA-256 that GitHub lists. You can turn off the check at launch. The Linux and Mac versions do not update themselves yet.
 - A blocked request fails like a lost connection, so a page cannot take our answer as a sign that it got through.
 - `assets/extra.txt` adds ViewZero's own rules for advertising and measurement services that the public lists leave out. They apply to other sites only, so the services' own pages still open.
-- ViewZero looks for advert boxes again a few times after a page loads, because many arrive late.
+- ViewZero hides advert boxes as soon as a page adds them, also long after it has loaded.
+- "Make this PC hard to recognise" in Shields changes what pages read back from pictures and sounds they make, by less than anyone can see or hear. The change is different for each site and each start, so sites cannot use it to follow you. Large pictures stay exact, so photo editors work as before. Code that a page runs in the background, called a worker, still gets the exact values.
+- Sites get the Global Privacy Control signal, which asks them not to sell or share your data. ViewZero also takes away the functions of the web engine that measure and choose adverts.
+- Turning Shields off for a site turns all of this off for it too.
 - A page that opens a tab cannot send itself to another site right after, which is a common ad trick. Turn off Shields for the site if this stops something you want.
 - The web engine does not search the local network for devices, so Windows has no reason to ask about network access. Video calls do not reveal your local address.
 - A page that answers a click by opening a copy of itself is stopped, and ViewZero goes to the link you clicked.
@@ -50,7 +53,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - Private windows start with your saved settings. Changes made in them are not saved.
 - Private windows use WebView2 InPrivate and an in-memory app database. Private windows may share the same private session. Closing all private windows ends that session. Saved files and screenshots remain on disk. A timed private window requests closure after 15 minutes and may prompt if a transfer is still active.
 - EasyList and EasyPrivacy are compiled into the Windows browser. With updates enabled, normal windows check on web engine startup and hourly for a missing or four-day-old cache. Updates use HTTPS with no cookies, no redirects, bounded sizes and timeouts. An unsuccessful validation keeps the previous filters. Private windows read the local lists without checking for updates. The design runs no background service.
-- Cosmetic filtering applies a bounded set of matching CSS selectors after DOM load. Downloaded scriptlets are never executed. Ads served by the same site as the content and dynamic page changes may still appear. This browser does not reproduce all Brave Shields features. Use a maintained production browser for sensitive activity until this prototype has had further testing and review.
+- Cosmetic filtering applies matching CSS selectors in the main page from its start. Downloaded scriptlets are never executed. Ads served by the same site as the content may still appear. This browser does not reproduce all Brave Shields features. Use a maintained production browser for sensitive activity until this prototype has had further testing and review.
 
 ## Profiles
 

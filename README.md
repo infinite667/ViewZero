@@ -69,6 +69,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Feature | Description |
 |---|---|
 | Ad and Tracker Blocking | Blocks known ad and tracking addresses |
+| Fingerprint Protection | Makes your PC hard to recognise without cookies, and tells sites not to sell your data (Windows) |
 | Tab Protection | Stops a page from turning your tab into an ad |
 | HTTPS First | Tries the secure address first and warns when a site has none |
 | Profiles | Separate history, bookmarks, Vault and settings for work, school or other people |

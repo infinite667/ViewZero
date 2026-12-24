@@ -842,6 +842,9 @@ fn click(c: Click) {
                 unsafe { place() };
                 refresh();
             }
+            if key == "fingers" {
+                unsafe { super::protection::renew() };
+            }
             if key == "updates" && store::pref(key) {
                 lists::start(false);
             }
@@ -981,6 +984,7 @@ fn click(c: Click) {
             if let Some(shield) = guard {
                 if host == *shield.host.borrow() {
                     shield.toggle();
+                    unsafe { super::protection::renew() };
                     command(Reload);
                 }
             }
@@ -2563,7 +2567,12 @@ impl Draw<'_> {
                 self.toggle(
                     "cosmetic",
                     "Hide page elements",
-                    "Apply matching cosmetic rules when a page loads.",
+                    "Remove the boxes that adverts leave behind, as soon as they appear.",
+                );
+                self.toggle(
+                    "fingers",
+                    "Make this PC hard to recognise",
+                    "Sites get slightly different pictures and sounds, so they cannot follow you without cookies.",
                 );
                 self.toggle(
                     "strict",

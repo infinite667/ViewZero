@@ -277,6 +277,7 @@ pub fn pref(name: &str) -> bool {
                 | "ext_updates"
                 | "tools_side"
                 | "cosmetic"
+                | "fingers"
                 | "sleep"
                 | "history"
                 | "shortcuts"

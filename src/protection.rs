@@ -1,36 +1,38 @@
 use super::*;
 use crate::shield::hostname;
+use serde_json::json;
 use std::{
     collections::{BTreeMap, HashSet},
-    rc::Rc,
+    rc::{Rc, Weak},
     time::Instant,
 };
-thread_local! {static EXEMPT:RefCell<HashSet<String>>=RefCell::default();}
+thread_local! {
+    static EXEMPT: RefCell<HashSet<String>> = RefCell::default();
+    // New for each start of ViewZero, and for each private window.
+    static SECRET: String = cipher::random::<16>().iter().map(|b| format!("{b:02x}")).collect();
+    // The open tabs.
+    static ALL: RefCell<Vec<(Weak<Shield>, ICoreWebView2)>> = RefCell::default();
+}
 pub fn forget() {
     EXEMPT.take();
 }
-pub const LATER_TIMER: usize = 11;
-struct Later {
-    due: Instant,
-    navigation: u64,
-    shield: Rc<Shield>,
-    web: ICoreWebView2,
-}
-thread_local! {static LATER:RefCell<Vec<Later>>=RefCell::default();}
-pub unsafe fn later() {
-    let now = Instant::now();
-    let due = LATER.with_borrow_mut(|list| {
-        list.retain(|l| l.navigation == l.shield.navigation.get());
-        list.extract_if(.., |l| l.due <= now).collect::<Vec<_>>()
+// A switch was used. Every tab gets the new script now, so that the next page has it from the start.
+pub unsafe fn renew() {
+    let list = ALL.with_borrow_mut(|l| {
+        l.retain(|t| t.0.strong_count() > 0);
+        l.iter().filter_map(|(s, w)| Some((s.upgrade()?, w.clone()))).collect::<Vec<_>>()
     });
-    for l in due {
-        if l.shield.shown() && l.shield.enabled() {
-            l.shield.hide(&l.web, true);
-        }
+    for (shield, web) in list {
+        let _ = shield.renew(&web);
     }
-    if LATER.with_borrow(Vec::is_empty) {
-        KillTimer(hwnd(), LATER_TIMER);
-    }
+}
+// What every page gets before its own code runs.
+fn early() -> String {
+    let list = EXEMPT.with_borrow(|l| serde_json::to_string(l)).unwrap_or_else(|_| "[]".into());
+    include_str!("start.js")
+        .replace("SECRET", &SECRET.with(Clone::clone))
+        .replace("FINGERS", if store::pref("fingers") { "true" } else { "false" })
+        .replace("EXEMPT", &list)
 }
 #[derive(Default)]
 pub struct Shield {
@@ -43,8 +45,11 @@ pub struct Shield {
     no_images: Cell<bool>,
     // The person silenced this tab.
     pub muted: Cell<bool>,
-    // Class names, IDs and hiding rules this page has been through already.
-    seen: RefCell<HashSet<String>>,
+    // The document whose boxes are being watched.
+    watched: RefCell<(i64, String)>,
+    // The script for the start of every page, and the name the engine gave it.
+    early: RefCell<String>,
+    early_id: RefCell<String>,
     navigation: Cell<u64>,
     // The HTTP address behind an automatic HTTPS attempt, until that attempt ends.
     pub upgraded: RefCell<Option<String>>,
@@ -145,6 +150,11 @@ impl Shield {
     pub unsafe fn install(self: &Rc<Self>, w: &ICoreWebView2, id: u64) -> WinResult<()> {
         let mut token = 0;
         self.tab.set(id);
+        ALL.with_borrow_mut(|l| {
+            l.retain(|t| t.0.strong_count() > 0);
+            l.push((Rc::downgrade(self), w.clone()));
+        });
+        self.renew(w)?;
         let state = self.clone();
         w.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |sender, args| {
@@ -199,7 +209,6 @@ impl Shield {
                     state.untrusted.set(false);
                     state.count.set(0);
                     state.cosmetic.set(0);
-                    state.seen.borrow_mut().clear();
                     state.details.borrow_mut().clear();
                     redraw();
                 }
@@ -209,7 +218,10 @@ impl Shield {
         )?;
         let state = self.clone();
         w.add_ContentLoading(
-            &ContentLoadingEventHandler::create(Box::new(move |_, args| {
+            &ContentLoadingEventHandler::create(Box::new(move |sender, args| {
+                if let Some(web) = sender {
+                    state.watch(&web);
+                }
                 if let Some(a) = args {
                     let mut error = windows::core::BOOL::default();
                     a.IsErrorPage(&mut error)?;
@@ -303,10 +315,7 @@ impl Shield {
         v.add_DOMContentLoaded(
             &DOMContentLoadedEventHandler::create(Box::new(move |sender, _| {
                 if let Some(web) = sender {
-                    if state.enabled() && store::pref("cosmetic") {
-                        state.hide(&web, false);
-                        state.look_again(&web);
-                    }
+                    state.watch(&web);
                 }
                 Ok(())
             })),
@@ -322,46 +331,69 @@ impl Shield {
         }
         Ok(())
     }
-    // Many adverts arrive after the page itself, so look for them a few more times.
-    unsafe fn look_again(self: &Rc<Self>, w: &ICoreWebView2) {
-        let now = Instant::now();
-        LATER.with_borrow_mut(|list| {
-            list.retain(|l| !Rc::ptr_eq(&l.shield, self));
-            for wait in [600, 2000, 5000, 12000] {
-                list.push(Later {
-                    due: now + std::time::Duration::from_millis(wait),
-                    navigation: self.navigation.get(),
-                    shield: self.clone(),
-                    web: w.clone(),
-                });
-            }
-        });
-        SetTimer(hwnd(), LATER_TIMER, 300, None);
+    // Gives the engine the script for the next page, when it is not the one it has.
+    unsafe fn renew(self: &Rc<Self>, w: &ICoreWebView2) -> WinResult<()> {
+        let script = early();
+        if *self.early.borrow() == script {
+            return Ok(());
+        }
+        let old = self.early_id.take();
+        if !old.is_empty() {
+            w.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(wide(&old).as_ptr()))?;
+        }
+        *self.early.borrow_mut() = script.clone();
+        let (state, web, mine) = (self.clone(), w.clone(), script.clone());
+        w.AddScriptToExecuteOnDocumentCreated(
+            PCWSTR(wide(&script).as_ptr()),
+            &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, id| {
+                if *state.early.borrow() == mine {
+                    *state.early_id.borrow_mut() = id;
+                    return Ok(());
+                }
+                // A newer one was asked for in the meantime.
+                web.RemoveScriptToExecuteOnDocumentCreated(PCWSTR(wide(&id).as_ptr()))
+            })),
+        )
     }
-    unsafe fn hide(self: &Rc<Self>, w: &ICoreWebView2, again: bool) {
-        // No JS from updates. Pass bounded class/ID tokens to the matcher and
-        // use insertRule for individual, JSON-encoded hide selectors.
-        // A later look starts from the end of the page, where new content usually is.
-        let js = r#"(()=>{const c=new Set,i=new Set,l=document.getElementsByTagName('*'),t=l.length;for(let n=0;n<t&&n<2400;n++){const e=l[LATE?t-1-n:n];if(c.size+i.size>=1500)break;if(e.id&&e.id.length<90)i.add(e.id);for(const a of e.classList){if(a.length<90)c.add(a);if(c.size>1500)break}}return [[...c],[...i]]})()"#
-            .replace("LATE", if again { "1" } else { "0" });
-        let state = self.clone();
-        let seq = self.navigation.get();
+    // Watches the boxes on a page from its start, and hides those of adverts as soon as they appear.
+    fn watch(self: &Rc<Self>, w: &ICoreWebView2) {
+        if !self.enabled() || !store::pref("cosmetic") || !allowed(&self.address()) {
+            return;
+        }
+        let (state, page, now) = (self.clone(), w.clone(), self.navigation.get());
+        login::call(w, "Page.getFrameTree", json!({}), move |v| {
+            let frame = &v["frameTree"]["frame"];
+            let document = frame["loaderId"].as_str().unwrap_or_default().to_owned();
+            let Some(frame) = frame["id"].as_str() else { return };
+            let next = page.clone();
+            login::call(&page, "Page.createIsolatedWorld", json!({ "frameId": frame, "worldName": "ViewZero boxes" }), move |v| {
+                let Some(context) = v["executionContextId"].as_i64() else { return };
+                let this = (context, document);
+                if now != state.navigation.get() || *state.watched.borrow() == this {
+                    return;
+                }
+                *state.watched.borrow_mut() = this;
+                let web = next.clone();
+                login::call(&next, "Runtime.evaluate", json!({ "expression": include_str!("boxes.js"), "contextId": context }), move |_| {
+                    state.boxes(web, context, now, vec![]);
+                });
+            });
+        });
+    }
+    // The page only gets rules that hide, never code from a list. It answers when it has new names.
+    fn boxes(self: Rc<Self>, w: ICoreWebView2, context: i64, now: u64, rules: Vec<String>) {
+        let code = format!("vzBoxes({})", serde_json::to_string(&rules).unwrap());
+        let p = json!({ "expression": code, "contextId": context, "awaitPromise": true, "returnByValue": true });
         let web = w.clone();
-        login::evaluate(w,&js,move|result|{
-            if seq!=state.navigation.get()||!state.enabled(){return}
-            let (mut classes,mut ids):(Vec<String>,Vec<String>)=serde_json::from_value(result).unwrap_or_default();
-            if classes.len().max(ids.len())>3000{return}
-            let mut seen=state.seen.borrow_mut();
-            if seen.len()>20000{return}
-            classes.retain(|c|seen.insert(format!("c{c}")));
-            ids.retain(|i|seen.insert(format!("i{i}")));
-            if again&&classes.is_empty()&&ids.is_empty(){return}
-            let mut selectors=lists::selectors(&state.origin.borrow(),&classes,&ids);
-            selectors.retain(|s|seen.insert(format!("s{s}")));
-            state.cosmetic.set(state.cosmetic.get()+selectors.len());
-            if selectors.is_empty(){return}
-            let js=format!(r#"(()=>{{if(location.hostname.replace(/\.$/,'')!=={})return;const s=document.createElement("style");(document.head||document.documentElement).append(s);for(const rule of {})try{{s.sheet.insertRule(rule+"{{display:none!important}}")}}catch{{}}}})()"#,serde_json::to_string(&*state.host.borrow()).unwrap(),serde_json::to_string(&selectors).unwrap());
-            login::evaluate(&web,&js,|_|());
+        login::call(&w, "Runtime.evaluate", p, move |mut v| {
+            // Nothing comes back when the document is gone.
+            let Ok((classes, ids)) = serde_json::from_value::<(Vec<String>, Vec<String>)>(v["result"]["value"].take()) else { return };
+            if now != self.navigation.get() || classes.len().max(ids.len()) > 3000 || !self.enabled() {
+                return;
+            }
+            let rules = lists::selectors(&self.address(), &classes, &ids);
+            self.cosmetic.set(self.cosmetic.get() + rules.len());
+            self.boxes(web, context, now, rules);
         });
     }
     pub fn status(&self) -> String {

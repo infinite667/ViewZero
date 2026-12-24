@@ -2,6 +2,13 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.4.9
+
+- Adverts: The boxes that adverts leave behind now disappear as soon as they appear, also the ones a page adds later. About 70 more advertising and tracking services are blocked.
+- Harder to recognise: Sites get slightly different pictures and sounds from your PC, different for each site, so they cannot follow you without cookies. You cannot see or hear the difference. The switch is in Shields, "Make this PC hard to recognise".
+- Do not sell or share my data: ViewZero now gives sites this signal, called Global Privacy Control.
+- Advertising functions: Sites no longer find the functions of the web engine that measure adverts.
+
 ## 0.4.8
 
 - Translation: ViewZero can translate a page into your language, with 58 languages. The button is in the address bar. It happens on your PC, so no page text is sent anywhere. Each language is downloaded once.

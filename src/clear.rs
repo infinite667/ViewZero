@@ -197,6 +197,7 @@ pub fn start() {
     lists(m.now, from);
     if m.now & SITES != 0 {
         protection::forget();
+        unsafe { protection::renew() };
         site::forget();
     }
     if !engine(m.now, from) {
