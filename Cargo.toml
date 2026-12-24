@@ -1,6 +1,6 @@
 [package]
 name = "viewzero"
-version = "0.4.10"
+version = "0.5.0"
 authors = ["Murat Mehmeti"]
 edition = "2021"
 license-file = "LICENSE"
@@ -60,4 +60,18 @@ opt-level = 3
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+
+# Every request goes through the ad filter, which needs about half the time this way.
+[profile.release.package.adblock]
+opt-level = 3
+[profile.release.package.regex-automata]
+opt-level = 3
+[profile.release.package.memchr]
+opt-level = 3
+[profile.release.package.aho-corasick]
+opt-level = 3
+[profile.release.package.seahash]
+opt-level = 3
+[profile.release.package.flatbuffers]
 opt-level = 3

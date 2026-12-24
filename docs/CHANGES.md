@@ -2,8 +2,10 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
-## 0.4.10
+## 0.5.0
 
+- Faster ad blocking: Checking an address against the ad lists now takes about half the time. Every request of a page goes through this check.
+- Fresh ad lists: The built-in EasyList and EasyPrivacy are from 24 December 2026.
 - Donate: The About page has a button to donate to the developers with PayPal. It opens in a new tab, so ViewZero sees nothing of the payment.
 
 ## 0.4.9
