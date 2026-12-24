@@ -99,6 +99,8 @@ pub const KEY: u32 = 203;
 pub const VAULT: u32 = 206;
 pub const PROFILES: u32 = 207;
 // The people on the About page, from the right: their page and their picture.
+// Opens in a new tab, so ViewZero sees nothing of the payment.
+const DONATE: &str = "https://www.paypal.com/paypalme/muratox667";
 const PEOPLE: [(&str, &[u8]); 2] = [
     ("https://github.com/sara-neziri-dev", include_bytes!("../assets/sara.jpg")),
     ("https://github.com/infinite667", include_bytes!("../assets/author.jpg")),
@@ -2408,6 +2410,11 @@ impl Draw<'_> {
                 self.g.panel(rect(left, y + 10, 66, 66), 33, if hot { WHITE } else { 0x66ffffff });
                 self.g.portrait(rect(left + 3, y + 13, 60, 60), photo);
             }
+            let (label, wide) = if w < 560 { ("Donate", 84) } else { ("Donate to the developers", 194) };
+            let r = rect(x + w - 170 - wide, y + 26, wide, 34);
+            let hot = self.hit(r, Click::Visit(DONATE.into()));
+            self.g.panel(r, 17, if hot { 0xe6dcff } else { WHITE });
+            text(self.dc, r, label, 13, 650, 0x201d29, true);
         } else {
             self.g.glyph(rect(x + w - 82, y, 70, 87), *icon, 32, WHITE);
         }
@@ -2723,13 +2730,6 @@ impl Draw<'_> {
                     "   ·   Made by Murat Mehmeti with Sara Neziri"
                 ));
                 self.version();
-                self.option(
-                    "Support ViewZero",
-                    "Send any amount you like. Opens PayPal in a new tab.",
-                    "Donate",
-                    Click::Visit("https://www.paypal.com/paypalme/muratox667".into()),
-                    false,
-                );
                 self.option(
                     "What's new",
                     "The changes in every version of ViewZero.",

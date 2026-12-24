@@ -4,7 +4,7 @@ ViewZero shows this list after an update. Put the newest version first. Write ev
 
 ## 0.4.10
 
-- Support ViewZero: The About page has a button to donate with PayPal. It opens in a new tab, so ViewZero sees nothing of the payment.
+- Donate: The About page has a button to donate to the developers with PayPal. It opens in a new tab, so ViewZero sees nothing of the payment.
 
 ## 0.4.9
 
