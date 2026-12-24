@@ -2,6 +2,12 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.2
+
+- Deleted downloads: A file that you deleted or moved is now marked in the downloads list. A click on it no longer opens an empty folder.
+- Resizing: You can resize the window from every side and corner, also when a page is open.
+- Reopen tabs: The option to bring back your tabs on launch is now in Appearance. It is off by default, and every profile has its own. It now also works after Windows shuts down.
+
 ## 0.5.1
 
 - Downloads: A ring around the downloads button fills up while a file downloads. The button opens a small list, and the list of the web engine no longer appears on top of the page.
@@ -9,6 +15,7 @@ ViewZero shows this list after an update. Put the newest version first. Write ev
 - Settings: The settings are smaller, so you can click beside them to close them.
 - Menu buttons: A second click on a button now closes its menu. It used to close and open again.
 - Display scaling: ViewZero follows a change of the Windows display scaling at once, also when you move the window to another screen.
+
 ## 0.5.0
 
 - Faster ad blocking: Checking an address against the ad lists now takes about half the time. Every request of a page goes through this check.

@@ -113,7 +113,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 ## Tabs
 
 - Drag a tab to move it, or onto a group to add it. Right-click it to pin, mute, duplicate or group it. A click on the name of a group folds it, and a right-click changes its name and colour.
-- Groups and pinned tabs come back with "Restore tabs".
+- Groups and pinned tabs come back with "Reopen tabs on launch", in Appearance. Every profile has its own switch.
 
 With "Vertical tabs" in Appearance the tabs are a list at the left side, and the window has one row at the top instead of two. The edge of the list can be dragged. Below 130 pixels it shows only the icons.
 
