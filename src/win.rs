@@ -28,12 +28,16 @@ thread_local! {
     static SEARCH: Cell<HWND> = const { Cell::new(null_mut()) };
     static EDIT: Cell<HWND> = const { Cell::new(null_mut()) };
     static SCREEN: RefCell<Screen> = RefCell::default();
+    // Someone moves the window or one of its edges.
+    static DRAGGING: Cell<bool> = const { Cell::new(false) };
     static STARTING: Cell<bool> = const {Cell::new(false)};
     static ENV: RefCell<Option<ICoreWebView2Environment>> = const { RefCell::new(None) };
     static PENDING: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     static POSTED: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
     static SCALE: Cell<i32> = const { Cell::new(96) };
 }
+// How many frames the web engine gets before the window grows.
+const EARLY: usize = 3;
 fn hwnd() -> HWND {
     HWND_MAIN.get()
 }
@@ -580,15 +584,19 @@ fn dimensions() -> (i32, i32) {
     unsafe {
         GetClientRect(hwnd(), &mut r);
     }
-    (
-        (r.right * 96 + 95) / SCALE.get(),
-        (r.bottom * 96 + 95) / SCALE.get(),
-    )
+    units(r.right, r.bottom)
+}
+fn units(wide: i32, high: i32) -> (i32, i32) {
+    ((wide * 96 + 95) / SCALE.get(), (high * 96 + 95) / SCALE.get())
 }
 fn bounds(c: &ICoreWebView2Controller) {
+    let mut r = RECT::default();
+    unsafe { GetClientRect(hwnd(), &mut r) };
+    bounds_in(c, r.right, r.bottom);
+}
+fn bounds_in(c: &ICoreWebView2Controller, right: i32, bottom: i32) {
+    let r = RECT { left: 0, top: 0, right, bottom };
     unsafe {
-        let mut r = RECT::default();
-        GetClientRect(hwnd(), &mut r);
         record::PAGE_TOP.store(
             if site::full() { 0 } else { px(bar()) },
             std::sync::atomic::Ordering::Relaxed,
@@ -880,8 +888,9 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         // The sides and the bottom keep the unseen edge that Windows draws around every window. The
         // web page cannot cover it, so the window can be resized there. The top is all ViewZero.
         WM_NCCALCSIZE if wp != 0 => {
+            let all = &mut *(lp as *mut [RECT; 3]);
             if !site::full() {
-                let r = &mut *(lp as *mut RECT);
+                let r = &mut all[0];
                 let edge = edge(win);
                 r.left += edge;
                 r.right -= edge;
@@ -890,6 +899,42 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                     r.top += edge;
                 }
             }
+            let size = |r: &RECT| (r.right - r.left, r.bottom - r.top);
+            if !hwnd().is_null() && IsIconic(win) == 0 && size(&all[0]) != size(&all[2]) {
+                let (w, h) = size(&all[0]);
+                let (old_w, old_h) = size(&all[2]);
+                if (w > old_w || h > old_h) && !DRAGGING.get() {
+                    // The web engine needs a few frames for a larger page. It gets them while the
+                    // old window still shows, so the new one does not open with an empty part.
+                    let page = SCREEN.with(|s| {
+                        s.try_borrow().ok().and_then(|s| s.err.is_none().then(|| s.controller.clone()).flatten())
+                    });
+                    if let Some(c) = page {
+                        bounds_in(&c, w, h);
+                        for _ in 0..EARLY {
+                            windows_sys::Win32::Graphics::Dwm::DwmFlush();
+                        }
+                    }
+                }
+                darkus::prepare(w, h);
+                // Windows would copy the old picture into the corner of the new window.
+                let none = RECT { left: all[0].left, top: all[0].top, right: all[0].left + 1, bottom: all[0].top + 1 };
+                (all[1], all[2]) = (none, none);
+                return WVR_VALIDRECTS as isize;
+            }
+        }
+        // Before WM_SIZE, which Windows sends from here.
+        WM_WINDOWPOSCHANGED if !hwnd().is_null() => {
+            darkus::show();
+            return DefWindowProcW(win, msg, wp, lp);
+        }
+        WM_ENTERSIZEMOVE => {
+            DRAGGING.set(true);
+            darkus::dragging(true);
+        }
+        WM_EXITSIZEMOVE => {
+            DRAGGING.set(false);
+            darkus::dragging(false);
         }
         WM_NCHITTEST if site::full() => return HTCLIENT as isize,
         WM_NCHITTEST if !hwnd().is_null() => {
@@ -933,6 +978,9 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             if wp != SIZE_MINIMIZED as usize {
                 panel::follow();
                 layout();
+                for w in [EDIT.get(), SEARCH.get()] {
+                    RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+                }
             }
         }
         // The scaling changed in Windows, or the window went to a screen with another one. The web

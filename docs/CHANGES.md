@@ -2,6 +2,10 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.3
+
+- Maximizing: The window now changes its size in one step. The old picture used to stay in the corner for a moment, with black around it. Dragging an edge is smoother too.
+
 ## 0.5.2
 
 - Deleted downloads: A file that you deleted or moved is now marked in the downloads list. A click on it no longer opens an empty folder.
