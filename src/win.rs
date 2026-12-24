@@ -853,16 +853,42 @@ unsafe extern "system" fn edit_proc(
     }
     result
 }
+// How wide the unseen edge of a window is, where the mouse resizes it.
+unsafe fn edge(win: HWND) -> i32 {
+    let dpi = GetDpiForWindow(win);
+    GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi)
+}
+// Which side a point resizes, or 0. The corners reach further along the sides, so they are easy to hit.
+fn border(x: i32, y: i32, w: i32, h: i32, thin: i32, corner: i32) -> u32 {
+    let (l, r, t, b) = (x < thin, x >= w - thin, y < thin, y >= h - thin);
+    if !(l || r || t || b) {
+        return 0;
+    }
+    match (x < corner, x >= w - corner, y < corner, y >= h - corner) {
+        (true, _, true, _) => HTTOPLEFT,
+        (_, true, true, _) => HTTOPRIGHT,
+        (true, _, _, true) => HTBOTTOMLEFT,
+        (_, true, _, true) => HTBOTTOMRIGHT,
+        _ if l => HTLEFT,
+        _ if r => HTRIGHT,
+        _ if t => HTTOP,
+        _ => HTBOTTOM,
+    }
+}
 unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -> isize {
     match msg {
+        // The sides and the bottom keep the unseen edge that Windows draws around every window. The
+        // web page cannot cover it, so the window can be resized there. The top is all ViewZero.
         WM_NCCALCSIZE if wp != 0 => {
-            if IsZoomed(win) != 0 && !site::full() {
+            if !site::full() {
                 let r = &mut *(lp as *mut RECT);
-                let inset = [SM_CXSIZEFRAME, SM_CXPADDEDBORDER].map(|n| GetSystemMetricsForDpi(n, GetDpiForWindow(win))).iter().sum::<i32>();
-                r.left += inset;
-                r.right -= inset;
-                r.top += inset;
-                r.bottom -= inset;
+                let edge = edge(win);
+                r.left += edge;
+                r.right -= edge;
+                r.bottom -= edge;
+                if IsZoomed(win) != 0 {
+                    r.top += edge;
+                }
             }
         }
         WM_NCHITTEST if site::full() => return HTCLIENT as isize,
@@ -875,29 +901,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             let (x, y) = (pt.x, pt.y);
             let (w, h) = dimensions();
             if IsZoomed(win) == 0 {
-                let l = x < px(5);
-                let r = x >= px(w - 5);
-                let t = y < px(4);
-                let b = y >= px(h - 5);
-                let hit = if t && l {
-                    HTTOPLEFT
-                } else if t && r {
-                    HTTOPRIGHT
-                } else if b && l {
-                    HTBOTTOMLEFT
-                } else if b && r {
-                    HTBOTTOMRIGHT
-                } else if l {
-                    HTLEFT
-                } else if r {
-                    HTRIGHT
-                } else if t {
-                    HTTOP
-                } else if b {
-                    HTBOTTOM
-                } else {
-                    0
-                };
+                let hit = border(x, y, px(w), px(h), px(5), px(14));
                 if hit != 0 {
                     return hit as isize;
                 }
@@ -910,9 +914,10 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             return HTCLIENT as isize;
         }
         WM_GETMINMAXINFO => {
+            let edge = edge(win);
             (*(lp as *mut MINMAXINFO)).ptMinTrackSize = POINT {
-                x: px(if strip::upright() { 880 } else { 795 }),
-                y: px(475),
+                x: px(if strip::upright() { 880 } else { 795 }) + 2 * edge,
+                y: px(475) + edge,
             };
         }
         WM_SIZE if !EDIT.get().is_null() => {
@@ -1154,6 +1159,8 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 }
             }
         }
+        // Windows shuts down or signs out, and ends ViewZero without closing its window.
+        WM_ENDSESSION if wp != 0 => store::save_session(session()),
         clear::DONE => {
             DestroyWindow(win);
         }
@@ -1239,10 +1246,9 @@ pub fn run() {
         }
         HWND_MAIN.set(win);
         // The window can open on a screen with another scaling than the main one.
-        let scale = GetDpiForWindow(win) as i32;
-        if SCALE.replace(scale) != scale {
-            SetWindowPos(win, null_mut(), 0, 0, px(1140), px(760), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
+        SCALE.set(GetDpiForWindow(win) as i32);
+        let edge = edge(win);
+        SetWindowPos(win, null_mut(), 0, 0, px(1140) + 2 * edge, px(760) + edge, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         profiles::mark(win);
         safe::begin();
         SetWindowPos(
@@ -1339,5 +1345,16 @@ pub fn run() {
         CoUninitialize();
         safe::wait();
         traces::sweep();
+    }
+}
+#[cfg(test)]
+mod border_tests {
+    use super::*;
+    #[test]
+    fn every_side_resizes() {
+        let at = |x, y| border(x, y, 1000, 700, 5, 14);
+        assert_eq!([at(-3, 300), at(1003, 300), at(500, 1), at(500, 703)], [HTLEFT, HTRIGHT, HTTOP, HTBOTTOM]);
+        assert_eq!([at(-3, 10), at(995, 2), at(8, 702), at(1002, 690)], [HTTOPLEFT, HTTOPRIGHT, HTBOTTOMLEFT, HTBOTTOMRIGHT]);
+        assert_eq!([at(500, 300), at(10, 10)], [0, 0]);
     }
 }

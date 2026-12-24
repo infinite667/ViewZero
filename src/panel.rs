@@ -1130,6 +1130,7 @@ fn click(c: Click) {
                 explorer(&format!("\"{}\"", folder.display()));
             }
         }
+        Click::Reveal(file) if gone(&file) => FLASH.set(Some((file, Instant::now()))),
         Click::Reveal(file) => {
             hide();
             reveal(&file);
@@ -1150,6 +1151,26 @@ fn explorer(what: &str) {
             SW_SHOWNORMAL,
         );
     }
+}
+// Whether a downloaded file is no longer where it was saved. A place on the network can be slow to
+// answer, and a drive can be locked, so those count as still there.
+fn gone(file: &str) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    const REMOTE: u32 = 4;
+    let path = std::path::Path::new(file);
+    if file.starts_with(r"\\") {
+        return false;
+    }
+    let root: String = file.chars().take(3).collect();
+    let far = unsafe { GetDriveTypeW(wide(&root).as_ptr()) } == REMOTE;
+    !far && matches!(path.try_exists(), Ok(false))
+}
+const GONE: &str = "Deleted or moved";
+const WARN: u32 = 0xffb453;
+// A click on a file that is gone lights up its line for a moment.
+thread_local! {static FLASH: RefCell<Option<(String, Instant)>> = const { RefCell::new(None) };}
+fn flashing(file: &str) -> bool {
+    FLASH.with_borrow(|f| f.as_ref().is_some_and(|(name, at)| name == file && at.elapsed().as_secs() < 4))
 }
 // Opens the folder of a finished download with the file selected.
 fn reveal(file: &str) {
@@ -1955,13 +1976,20 @@ impl Draw<'_> {
                 let place = std::path::Path::new(&f[1]);
                 let name = place.file_name().map_or(f[1].clone(), |n| n.to_string_lossy().into_owned());
                 let folder = place.parent().map_or(String::new(), |p| p.display().to_string());
-                if self.hit(rect(x, y, w, 46), Click::Reveal(f[1].clone())) {
+                let lost = gone(&f[1]);
+                let hot = self.hit(rect(x, y, w, 46), Click::Reveal(f[1].clone()));
+                if lost && flashing(&f[1]) {
+                    self.g.panel(rect(x, y, w, 46), 9, 0x54391f);
+                } else if hot {
                     self.g.panel(rect(x, y, w, 46), 9, 0x2a2438);
                 }
-                self.g.glyph(rect(x + 5, y, 32, 46), 0xe8a5, 16, 0xd1c6ee);
-                text(self.dc, rect(x + 43, y + 3, w - 84, 23), &name, 13, 550, WHITE, false);
-                text(self.dc, rect(x + 43, y + 24, w - 84, 18), &folder, 12, 400, MUTED, false);
-                self.g.glyph(rect(x + w - 38, y, 32, 46), 0xe838, 14, MUTED);
+                self.g.glyph(rect(x + 5, y, 32, 46), 0xe8a5, 16, if lost { MUTED } else { 0xd1c6ee });
+                text(self.dc, rect(x + 43, y + 3, w - 84, 23), &name, 13, 550, if lost { MUTED } else { WHITE }, false);
+                let (below, color) = if lost { (GONE, WARN) } else { (folder.as_str(), MUTED) };
+                text(self.dc, rect(x + 43, y + 24, w - 84, 18), below, 12, 400, color, false);
+                if !lost {
+                    self.g.glyph(rect(x + w - 38, y, 32, 46), 0xe838, 14, MUTED);
+                }
             }
             y += 50;
         }
@@ -2576,6 +2604,13 @@ impl Draw<'_> {
                     "Vertical tabs",
                     "Show the tabs as a list at the left side.",
                 );
+                if !private() {
+                    self.toggle(
+                        "restore",
+                        "Reopen tabs on launch",
+                        "Bring back the tabs of this profile from last time. Only the one in front loads.",
+                    );
+                }
                 self.caption("New tab");
                 self.toggle(
                     "wallpaper",
@@ -2645,13 +2680,6 @@ impl Draw<'_> {
                     "Start the engine while typing",
                     "Start Chromium locally before you submit an address. No prefetch.",
                 );
-                if !private() {
-                    self.toggle(
-                        "restore",
-                        "Restore tabs on launch",
-                        "Save up to 60 addresses on close. Only the first page loads.",
-                    );
-                }
                 self.caption("How memory is managed");
                 self.info("The home screen runs without starting Chromium.");
                 self.info(
@@ -3032,17 +3060,25 @@ impl Draw<'_> {
                 _ if r[3].is_empty() => (value.clone(), date),
                 _ => (r[3].clone(), format!("{date}   ·   {value}")),
             };
-            let end = if download { 193 } else { 64 };
+            let lost = download && gone(&value);
+            let detail = if lost { format!("{GONE}   ·   {detail}") } else { detail };
+            let end = if download && !lost { 193 } else { 64 };
             let hot = self.hit(rect(x, y, w - end, 58), action);
-            self.g
-                .panel(rect(x, y, w, 58), 11, if hot { 0x2a2438 } else { CARD });
+            let back = if lost && flashing(&value) {
+                0x54391f
+            } else if hot {
+                0x2a2438
+            } else {
+                CARD
+            };
+            self.g.panel(rect(x, y, w, 58), 11, back);
             text(
                 self.dc,
                 rect(x + 15, y + 3, w - end - 19, 28),
                 &title,
                 14,
                 550,
-                WHITE,
+                if lost { MUTED } else { WHITE },
                 false,
             );
             text(
@@ -3051,10 +3087,10 @@ impl Draw<'_> {
                 &detail,
                 12,
                 400,
-                MUTED,
+                if lost { WARN } else { MUTED },
                 false,
             );
-            if download {
+            if download && !lost {
                 let place = rect(x + w - 181, y + 12, 122, 33);
                 self.button(place, "Open in folder", Click::Reveal(value), false);
             }
