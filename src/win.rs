@@ -1232,6 +1232,19 @@ unsafe fn fonts() {
         DeleteObject(f);
     }
 }
+// The same size as another window, a little lower and to the right. At the end of the screen it
+// starts again in the corner.
+fn next_to(r: RECT, area: RECT, step: i32) -> RECT {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let (mut x, mut y) = (r.left + step, r.top + step);
+    if x + w > area.right {
+        x = area.left;
+    }
+    if y + h > area.bottom {
+        y = area.top;
+    }
+    RECT { left: x, top: y, right: x + w, bottom: y + h }
+}
 pub fn run() {
     unsafe {
         // Libraries of Windows come from Windows only, never from the folder of the program.
@@ -1292,11 +1305,32 @@ pub fn run() {
         if win.is_null() {
             return;
         }
+        // The first window is maximized. Another one follows the window that is open.
+        let beside = profiles::smaller();
+        if let Some(r) = beside {
+            let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut m);
+            // Counted from the free part of the main screen, as this kind of position is.
+            let area = m.rcWork;
+            let (x, y) = (area.right - area.left, area.bottom - area.top);
+            let own = RECT { left: m.rcMonitor.left, top: m.rcMonitor.top, right: m.rcMonitor.left + x, bottom: m.rcMonitor.top + y };
+            let p = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                showCmd: SW_HIDE as u32,
+                rcNormalPosition: next_to(r, own, 32 * GetDpiForWindow(win) as i32 / 96),
+                ..Default::default()
+            };
+            // Twice, because a screen with another scaling changes the size the first time.
+            SetWindowPlacement(win, &p);
+            SetWindowPlacement(win, &p);
+        }
         HWND_MAIN.set(win);
         // The window can open on a screen with another scaling than the main one.
         SCALE.set(GetDpiForWindow(win) as i32);
         let edge = edge(win);
-        SetWindowPos(win, null_mut(), 0, 0, px(1140) + 2 * edge, px(760) + edge, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if beside.is_none() {
+            SetWindowPos(win, null_mut(), 0, 0, px(1140) + 2 * edge, px(760) + edge, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         profiles::mark(win);
         safe::begin();
         SetWindowPos(
@@ -1346,7 +1380,7 @@ pub fn run() {
         SetTimer(win, 2, 5000, None);
         clear::begin();
         dispatch(Event::Start);
-        ShowWindow(win, SW_SHOW);
+        ShowWindow(win, if beside.is_some() { SW_SHOW } else { SW_MAXIMIZE });
         if SCREEN.with_borrow(|s| s.home) {
             SetFocus(SEARCH.get());
         }
@@ -1398,6 +1432,18 @@ pub fn run() {
 #[cfg(test)]
 mod border_tests {
     use super::*;
+    #[test]
+    fn another_window_has_the_same_size() {
+        let area = RECT { left: 0, top: 0, right: 1920, bottom: 1032 };
+        let at = |l, t, w, h| {
+            let r = next_to(RECT { left: l, top: t, right: l + w, bottom: t + h }, area, 32);
+            (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        };
+        assert_eq!(at(100, 80, 1140, 760), (132, 112, 1140, 760));
+        // No room below, and then none at the side either.
+        assert_eq!(at(100, 260, 1140, 760), (132, 0, 1140, 760));
+        assert_eq!(at(770, 260, 1140, 760), (0, 0, 1140, 760));
+    }
     #[test]
     fn every_side_resizes() {
         let at = |x, y| border(x, y, 1000, 700, 5, 14);
