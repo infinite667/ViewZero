@@ -615,11 +615,26 @@ impl Screen {
         } else {
             self.button(&g, r, Run(Utility(69)), 0xe714, 16);
         }
-        self.button(&g, rect(w - 105, top + 7, 31, 32), Run(Utility(74)), 0xe896, 16);
+        // While files download, a ring around this button fills up.
+        let r = rect(w - 105, top + 7, 31, 32);
+        if let Some(share) = actions::share() {
+            self.button(&g, r, Run(Utility(74)), 0xe896, 11);
+            g.arc(w - 102, top + 11, 24, 2.4, 0., 360., 0x484156);
+            match share {
+                Some(n) => g.arc(w - 102, top + 11, 24, 2.4, -90., (n as f32 * 3.6).max(8.), accent()),
+                // The size is not known, so a part of the ring goes round.
+                None => {
+                    let turn = windows_sys::Win32::System::SystemInformation::GetTickCount() / 400 % 8;
+                    g.arc(w - 102, top + 11, 24, 2.4, turn as f32 * 45., 90., accent());
+                }
+            }
+        } else {
+            self.button(&g, r, Run(Utility(74)), 0xe896, 16);
+        }
         // The padlock is open while the passwords are.
         let lock = if panel::passwords::unlocked() { 0xe785 } else { 0xe72e };
         self.button(&g, rect(w - 72, top + 7, 31, 32), Run(Utility(panel::VAULT)), lock, 16);
-        if actions::busy() {
+        if actions::share().is_none() && (torrent::active() || actions::FRESH.get()) {
             g.panel(rect(w - 84, top + 10, 7, 7), 4, accent());
         }
         if let Some((name, color)) = profiles::chip() {

@@ -858,7 +858,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         WM_NCCALCSIZE if wp != 0 => {
             if IsZoomed(win) != 0 && !site::full() {
                 let r = &mut *(lp as *mut RECT);
-                let inset = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+                let inset = [SM_CXSIZEFRAME, SM_CXPADDEDBORDER].map(|n| GetSystemMetricsForDpi(n, GetDpiForWindow(win))).iter().sum::<i32>();
                 r.left += inset;
                 r.right -= inset;
                 r.top += inset;
@@ -929,6 +929,18 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 panel::follow();
                 layout();
             }
+        }
+        // The scaling changed in Windows, or the window went to a screen with another one. The web
+        // engine follows at once, so the window has to follow too.
+        WM_DPICHANGED => {
+            SCALE.set((wp & 65535) as i32);
+            panel::shut();
+            suggest::hide();
+            fonts();
+            SCREEN.with_borrow_mut(|s| s.wallpaper = None);
+            let r = &*(lp as *const RECT);
+            SetWindowPos(win, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            layout();
         }
         WM_MOVE => {
             suggest::hide();
@@ -1001,6 +1013,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 dispatch(Event::Sweep(std::time::Duration::from_secs(UNLOAD_AFTER)));
             }
         }
+        WM_TIMER if wp == actions::TICK => actions::trim(),
         WM_TIMER if wp == site::NOTICE_TIMER => site::end_notice(),
         WM_COPYDATA => return site::receive(lp),
         site::PROMPT => site::prompts(),
@@ -1052,6 +1065,9 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             }
         }
         WM_LBUTTONDOWN | WM_RBUTTONUP => {
+            if msg == WM_LBUTTONDOWN {
+                panel::pressed();
+            }
             let mut at = POINT { x: lp as i16 as i32, y: (lp >> 16) as i16 as i32 };
             let action = SCREEN.with_borrow(|s| s.hit(at.x, at.y).map(|i| s.hits[i].1));
             if msg == WM_LBUTTONDOWN && (dock::press(at.x, at.y) || strip::press_edge(at.x, at.y)) {
@@ -1100,13 +1116,17 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                     command(CloseAt(i))
                 }
             } else if let Some(a) = action {
-                act(a)
+                act(a);
+                return 0;
             } else if y > px(line()) && y < px(bar()) {
                 focus();
             } else if SCREEN.with_borrow(|s| s.home)
                 && (y - px(center(dimensions().1))).abs() < px(28)
             {
                 SetFocus(SEARCH.get());
+            }
+            if msg == WM_LBUTTONUP {
+                panel::released();
             }
         }
         0x02a3 => {
@@ -1146,6 +1166,17 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
     }
     0
 }
+thread_local! {static FONTS: Cell<[HFONT; 2]> = const { Cell::new([null_mut(); 2]) };}
+unsafe fn fonts() {
+    let new = [(EDIT.get(), 14), (SEARCH.get(), 16)].map(|(edit, size)| {
+        let f = font(size, 400);
+        SendMessageW(edit, WM_SETFONT, f as usize, 1);
+        f
+    });
+    for f in FONTS.replace(new) {
+        DeleteObject(f);
+    }
+}
 pub fn run() {
     unsafe {
         // Libraries of Windows come from Windows only, never from the folder of the program.
@@ -1154,7 +1185,7 @@ pub fn run() {
         if site::hand_over() {
             return;
         }
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         SCALE.set(GetDpiForSystem() as i32);
         if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
             return;
@@ -1207,6 +1238,11 @@ pub fn run() {
             return;
         }
         HWND_MAIN.set(win);
+        // The window can open on a screen with another scaling than the main one.
+        let scale = GetDpiForWindow(win) as i32;
+        if SCALE.replace(scale) != scale {
+            SetWindowPos(win, null_mut(), 0, 0, px(1140), px(760), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         profiles::mark(win);
         safe::begin();
         SetWindowPos(
@@ -1221,8 +1257,7 @@ pub fn run() {
         for (attr, val) in [(20, 1u32), (33, 2), (34, rgb(0x393346))] {
             DwmSetWindowAttribute(win, attr, (&val as *const u32).cast(), 4);
         }
-        let mut fonts = vec![];
-        for (is_search, size) in [(false, 14), (true, 16)] {
+        for is_search in [false, true] {
             let edit = CreateWindowExW(
                 0,
                 wide("EDIT").as_ptr(),
@@ -1242,11 +1277,9 @@ pub fn run() {
             } else {
                 EDIT.set(edit)
             }
-            let f = font(size, 400);
-            SendMessageW(edit, WM_SETFONT, f as usize, 1);
             SetWindowSubclass(edit, Some(edit_proc), 1, 0);
-            fonts.push(f);
         }
+        fonts();
         panel::init();
         question::init();
         windows_sys::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(win, 0);
@@ -1299,7 +1332,7 @@ pub fn run() {
         SCREEN.take();
         strip::forget();
         ENV.take();
-        for f in fonts {
+        for f in FONTS.replace([null_mut(); 2]) {
             DeleteObject(f);
         }
         gp::GdiplusShutdown(token);

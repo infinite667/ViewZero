@@ -2,6 +2,13 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.1
+
+- Downloads: A ring around the downloads button fills up while a file downloads. The button opens a small list, and the list of the web engine no longer appears on top of the page.
+- Finished downloads: A small file could stay in the list at 0% after it was complete. It now moves to the finished files.
+- Settings: The settings are smaller, so you can click beside them to close them.
+- Menu buttons: A second click on a button now closes its menu. It used to close and open again.
+- Display scaling: ViewZero follows a change of the Windows display scaling at once, also when you move the window to another screen.
 ## 0.5.0
 
 - Faster ad blocking: Checking an address against the ad lists now takes about half the time. Every request of a page goes through this check.

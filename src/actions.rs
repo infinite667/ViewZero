@@ -155,6 +155,9 @@ pub struct Progress {
 }
 thread_local! {
     static JOBS:RefCell<Vec<Transfer>>=const{RefCell::new(vec![])};
+    static DONE:RefCell<Vec<String>>=const{RefCell::new(vec![])};
+    // A file finished that the person has not looked at yet.
+    pub static FRESH:Cell<bool>=const{Cell::new(false)};
     static SAVE:RefCell<Vec<(ICoreWebView2DownloadStartingEventArgs,ICoreWebView2Deferral)>>=const{RefCell::new(vec![])};
 }
 pub unsafe fn install(w: &ICoreWebView2_18) -> WinResult<()> {
@@ -162,6 +165,8 @@ pub unsafe fn install(w: &ICoreWebView2_18) -> WinResult<()> {
     w.add_DownloadStarting(
         &DownloadStartingEventHandler::create(Box::new(|_, args| {
             if let Some(a) = args {
+                // ViewZero shows downloads itself, so the list of the engine stays away.
+                a.SetHandled(true)?;
                 let def = a.GetDeferral()?;
                 SAVE.with_borrow_mut(|q| q.push((a, def)));
                 PostMessageW(hwnd(), WM_APP + 2, 0, 0);
@@ -199,14 +204,9 @@ unsafe fn start(a: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<bool> {
             if let Some(job) = sender {
                 let mut state = COREWEBVIEW2_DOWNLOAD_STATE::default();
                 job.State(&mut state)?;
-                if state == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
-                    let file = path(&job);
-                    store::record("downloads", &file);
-                    if file.to_ascii_lowercase().ends_with(".torrent") {
-                        torrent::offer(&file);
-                    }
+                if state != COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                    PostMessageW(hwnd(), WM_APP + 4, 0, 0);
                 }
-                PostMessageW(hwnd(), WM_APP + 4, 0, 0);
             }
             Ok(())
         })),
@@ -229,19 +229,81 @@ pub unsafe fn process() {
         }
         let _ = d.Complete();
     }
+    SetTimer(hwnd(), TICK, 400, None);
     redraw();
 }
+pub const TICK: usize = 73;
+// Runs while something downloads. A small file can be complete before anyone listens, for example
+// while the person still chooses a folder, so this asks instead of waiting for the news.
 pub fn trim() {
-    JOBS.with_borrow_mut(|q| {
+    let mut ended = vec![];
+    let left = JOBS.with_borrow_mut(|q| {
         q.retain(|j| unsafe {
             let mut s = COREWEBVIEW2_DOWNLOAD_STATE::default();
+            if j.op.State(&mut s).is_err() {
+                return false;
+            }
+            if s == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                ended.push(path(&j.op));
+                return false;
+            }
             let mut resume = windows::core::BOOL::default();
             let _ = j.op.CanResume(&mut resume);
-            j.op.State(&mut s).is_ok()
-                && (s == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS || resume.as_bool())
-        })
+            s == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS || resume.as_bool()
+        });
+        q.len()
     });
+    if left == 0 {
+        unsafe { KillTimer(hwnd(), TICK) };
+    }
+    for file in ended {
+        store::record("downloads", &file);
+        FRESH.set(true);
+        DONE.with_borrow_mut(|d| {
+            d.retain(|f| *f != file);
+            d.insert(0, file.clone());
+            d.truncate(50);
+        });
+        if file.to_ascii_lowercase().ends_with(".torrent") {
+            torrent::offer(&file);
+        }
+    }
     redraw()
+}
+// Finished files, newest first. A private window forgets them when it closes.
+pub fn recent() -> Vec<Vec<String>> {
+    if private() {
+        let row = |f: &String| vec!["0".into(), f.clone(), String::new(), String::new()];
+        return DONE.with_borrow(|d| d.iter().map(row).collect());
+    }
+    let mut rows = store::rows("downloads");
+    rows.truncate(50);
+    rows
+}
+pub fn count() -> usize {
+    JOBS.with_borrow(|q| q.len())
+}
+// How far all downloads are together. Without a known size there is no number.
+pub fn share() -> Option<Option<i32>> {
+    JOBS.with_borrow(|q| {
+        if q.is_empty() {
+            return None;
+        }
+        let (mut done, mut total) = (0i64, 0i64);
+        for j in q {
+            let (mut d, mut t) = (0i64, 0i64);
+            unsafe {
+                let _ = j.op.BytesReceived(&mut d);
+                let _ = j.op.TotalBytesToReceive(&mut t);
+            }
+            if t <= 0 {
+                return Some(None);
+            }
+            done += d;
+            total += t;
+        }
+        Some(Some((100. * done as f64 / total as f64).clamp(0., 100.) as i32))
+    })
 }
 pub fn progress() -> Vec<Progress> {
     JOBS.with_borrow_mut(|q| {
@@ -273,9 +335,9 @@ pub fn progress() -> Vec<Progress> {
                 let detail = if resume.as_bool() {
                     "Paused".into()
                 } else {
+                    let part = if total > 0 { format!("{percent}%  ·  ") } else { String::new() };
                     format!(
-                        "{}%  ·  {:.1} MB  ·  {:.2} MB/s{}",
-                        percent,
+                        "{part}{:.1} MB  ·  {:.2} MB/s{}",
                         done as f64 / 1e6,
                         j.rate / 1e6,
                         eta

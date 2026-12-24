@@ -45,6 +45,8 @@ pub enum Page {
     History,
     Bookmarks,
     Downloads,
+    // The small list below the button.
+    Recent,
     Torrents,
     Keys,
     About,
@@ -216,6 +218,9 @@ fn hide() {
         }
     }
 }
+pub fn shut() {
+    hide();
+}
 pub fn init() {
     unsafe {
         let class = WNDCLASSW {
@@ -231,6 +236,7 @@ pub fn init() {
 fn items(p: Page) -> Vec<Vec<String>> {
     match p {
         Downloads => store::rows("downloads"),
+        Recent => api::recent(),
         Torrents => store::rows("finished"),
         Bookmarks => store::rows("bookmarks"),
         History => store::rows("history"),
@@ -424,6 +430,7 @@ fn tall(p: Page, tab: u8) -> Option<i32> {
     Some(match p {
         Menu => MENU_HEIGHT + if update::waiting().is_some() { 44 } else { 0 },
         Extensions => extensions_height(),
+        Recent => recent_height(),
         Shield => {
             let (head, foot) = SHIELD;
             head + blocked_rows().clamp(1, 6) as i32 * 31 + foot
@@ -435,6 +442,19 @@ fn tall(p: Page, tab: u8) -> Option<i32> {
     })
 }
 const SHIELD: (i32, i32) = (206, 60);
+const RECENT: (i32, i32) = (54, 54);
+fn recent_rows() -> i32 {
+    let (jobs, files) = (api::count() as i32, UI.with_borrow(|s| s.items.len()) as i32);
+    if jobs + files == 0 { 34 } else { jobs * 70 + files * 50 }
+}
+fn recent_height() -> i32 {
+    RECENT.0 + recent_rows().min(320) + RECENT.1
+}
+// The settings leave most of the page in sight, so that a click beside them closes them.
+fn size() -> (i32, i32) {
+    let (w, h) = dimensions();
+    ((w - 24).min(920), (h - bar() - 18).min(600))
+}
 // The parts above and below the list, which stay in place, and the list itself.
 fn extensions_parts() -> (i32, i32, i32) {
     if private() {
@@ -510,7 +530,28 @@ pub fn updated() {
         refresh();
     }
 }
+thread_local! {
+    // The menu that just closed because the person clicked beside it.
+    static LEFT: Cell<Option<(Page, Instant)>> = const { Cell::new(None) };
+    static AGAIN: Cell<Option<Page>> = const { Cell::new(None) };
+}
+// A click on the button of an open menu closes that menu first. Without this, the same click would
+// open it again.
+pub fn pressed() {
+    let left = LEFT.take().filter(|l| l.1.elapsed().as_millis() < 300);
+    AGAIN.set(left.map(|l| l.0));
+}
+pub fn released() {
+    AGAIN.set(None);
+}
 pub fn open(p: Page) {
+    if AGAIN.take() == Some(p) {
+        return;
+    }
+    if p == Recent {
+        api::FRESH.set(false);
+        redraw();
+    }
     if p == About {
         update::check(false);
     }
@@ -519,16 +560,19 @@ pub fn open(p: Page) {
         if !stay {
             hide();
         }
-        let (w, h) = dimensions();
+        let h = dimensions().1;
         let (pw, mut ph) = match p {
             Menu => (322, 0),
             Shield | Extensions => (394, 0),
+            Recent => (372, 0),
             Site => (330, 0),
             Translate => (330, 0),
             Logins | SaveLogin | SignIn => (354, 0),
-            _ => (w - 24, h - bar() - 18),
+            _ => size(),
         };
         // These are as tall as what they show. In a small window they scroll.
+        let files = if p == Recent { items(p) } else { vec![] };
+        UI.with_borrow_mut(|s| if p == Recent { s.items = files });
         if let Some(tall) = tall(p, 0) {
             ph = tall.min(h - bar() - 12);
         }
@@ -563,6 +607,7 @@ unsafe fn corner(p: Page, pw: i32) -> POINT {
     let left = match p {
         Shield => x + width - pw,
         Extensions => (row(w) - 173 - pw).max(8),
+        Recent => (row(w) - 74 - pw).max(8),
         Logins | SaveLogin => (x + width - pw).max(8),
         Site => x,
         Translate => (x + width - pw).max(8),
@@ -653,9 +698,9 @@ unsafe fn round(win: HWND, w: i32, h: i32) {
 }
 // Fits the settings below the toolbar, which vertical tabs make lower.
 unsafe fn place() {
-    let (w, h) = dimensions();
-    let at = corner(Appearance, w - 24);
-    let (w, h) = (px(w - 24), px(h - bar() - 18));
+    let (w, h) = size();
+    let at = corner(Appearance, w);
+    let (w, h) = (px(w), px(h));
     let win = current();
     let mut r = RECT::default();
     GetWindowRect(win, &mut r);
@@ -762,7 +807,7 @@ pub fn tool(key: u32) {
             }
         }
         69 => record::toggle(),
-        74 => open(Downloads),
+        74 => open(Recent),
         72 => open(History),
         66 => open(Bookmarks),
         188 => open(Appearance),
@@ -1137,7 +1182,11 @@ fn entered() {
 }
 unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
-        WM_ACTIVATE if w & 65535 == 0
+        WM_ACTIVATE if w & 65535 == 0 && {
+            let page = UI.with_borrow(|s| (s.win == win).then_some(s.page));
+            LEFT.set(page.map(|p| (p, Instant::now())));
+            true
+        }
             // A question about this page is in front of it.
             && !question::open()
             // The person may want to read these beside the page.
@@ -1218,11 +1267,11 @@ unsafe extern "system" fn proc(win: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_TIMER => {
             if UI.with_borrow_mut(|s| {
-                if matches!(s.page, Downloads | Torrents) && s.stamp.is_some_and(|t| t.elapsed().as_secs() >= 2) {
+                if matches!(s.page, Downloads | Recent | Torrents) && s.stamp.is_some_and(|t| t.elapsed().as_secs() >= 2) {
                     s.items = items(s.page);
                     s.stamp = Some(Instant::now());
                 }
-                matches!(s.page, Downloads | Torrents | Shield | Performance | Protection)
+                matches!(s.page, Downloads | Recent | Torrents | Shield | Performance | Protection)
             }) {
                 fit();
                 refresh();
@@ -1360,6 +1409,7 @@ impl Panel {
             Torrent => d.torrent(),
             ClearData => d.clear_data(),
             Extensions => d.extensions(),
+            Recent => d.recent(),
             NewExtension => d.new_extension(),
             Notes => d.notes(),
             Site => d.site(),
@@ -1878,6 +1928,54 @@ impl Draw<'_> {
             self.g.panel(done, 3, accent());
         }
         self.y += 93;
+    }
+    // What downloads now, and the files that came before.
+    unsafe fn recent(&mut self) {
+        let (x, w) = (self.x, self.w);
+        let (head, foot) = RECENT;
+        self.clip = Some((px(head), px(self.h - foot)));
+        let mut y = head - self.s.scroll;
+        let jobs = api::progress();
+        for job in &jobs {
+            self.g.panel(rect(x, y, w, 64), 10, CARD);
+            text(self.dc, rect(x + 12, y + 5, w - 88, 24), &job.file, 14, 600, WHITE, false);
+            text(self.dc, rect(x + 12, y + 28, w - 88, 20), &job.detail, 12, 400, MUTED, false);
+            let icon = if job.resume { 0xe768 } else { 0xe769 };
+            self.button_icon(rect(x + w - 72, y + 12, 31, 31), icon, Click::Transfer(job.index, false));
+            self.button_icon(rect(x + w - 38, y + 12, 31, 31), 0xe711, Click::Transfer(job.index, true));
+            self.g.panel(rect(x + 12, y + 53, w - 24, 4), 2, 0x484156);
+            if job.percent > 0 {
+                self.g.panel(rect(x + 12, y + 53, (w - 24) * job.percent / 100, 4), 2, accent());
+            }
+            y += 70;
+        }
+        let files = std::mem::take(&mut self.s.items);
+        for f in &files {
+            if y + 50 > 0 && y < self.h {
+                let place = std::path::Path::new(&f[1]);
+                let name = place.file_name().map_or(f[1].clone(), |n| n.to_string_lossy().into_owned());
+                let folder = place.parent().map_or(String::new(), |p| p.display().to_string());
+                if self.hit(rect(x, y, w, 46), Click::Reveal(f[1].clone())) {
+                    self.g.panel(rect(x, y, w, 46), 9, 0x2a2438);
+                }
+                self.g.glyph(rect(x + 5, y, 32, 46), 0xe8a5, 16, 0xd1c6ee);
+                text(self.dc, rect(x + 43, y + 3, w - 84, 23), &name, 13, 550, WHITE, false);
+                text(self.dc, rect(x + 43, y + 24, w - 84, 18), &folder, 12, 400, MUTED, false);
+                self.g.glyph(rect(x + w - 38, y, 32, 46), 0xe838, 14, MUTED);
+            }
+            y += 50;
+        }
+        let empty = jobs.is_empty() && files.is_empty();
+        self.s.items = files;
+        let middle = y + self.s.scroll - head;
+        self.frame(head, foot);
+        text(self.dc, rect(x + 6, 11, 200, 34), "Downloads", 18, 650, WHITE, false);
+        self.button_icon(rect(x + w - 34, 12, 32, 32), 0xe838, Click::Folder);
+        if empty {
+            text(self.dc, rect(x + 6, head, w - 12, 30), "Nothing downloaded yet.", 14, 400, MUTED, false);
+        }
+        self.button(rect(x, self.h - 45, w, 33), "All downloads", Click::Page(Downloads), false);
+        self.scrolls(middle, head, foot);
     }
     unsafe fn separator(&mut self) {
         self.g
