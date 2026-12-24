@@ -291,6 +291,12 @@ ViewZero uses open source parts with their own licences. They are listed in [NOT
 
 ---
 
+## Support ViewZero
+
+ViewZero is free. If you like it, you can [donate with PayPal](https://www.paypal.com/paypalme/muratox667). You get nothing extra for it, and everything keeps working without it.
+
+---
+
 ## Developer
 
 <div align="center">

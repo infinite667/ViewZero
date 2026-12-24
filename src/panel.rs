@@ -2724,6 +2724,13 @@ impl Draw<'_> {
                 ));
                 self.version();
                 self.option(
+                    "Support ViewZero",
+                    "Send any amount you like. Opens PayPal in a new tab.",
+                    "Donate",
+                    Click::Visit("https://www.paypal.com/paypalme/muratox667".into()),
+                    false,
+                );
+                self.option(
                     "What's new",
                     "The changes in every version of ViewZero.",
                     "Show",

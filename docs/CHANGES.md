@@ -2,6 +2,10 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.4.10
+
+- Support ViewZero: The About page has a button to donate with PayPal. It opens in a new tab, so ViewZero sees nothing of the payment.
+
 ## 0.4.9
 
 - Adverts: The boxes that adverts leave behind now disappear as soon as they appear, also the ones a page adds later. About 70 more advertising and tracking services are blocked.
