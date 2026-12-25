@@ -409,10 +409,90 @@ thread_local! {
     // The picture of the window for the size in pixels that comes next.
     static READY: Cell<(HBITMAP, i32, i32)> = const { Cell::new((null_mut(), 0, 0)) };
 }
+static PHOTO: &[u8] = include_bytes!("../assets/dusk.jpg");
+const PHOTO_W: usize = 1672;
+const PHOTO_H: usize = 941;
+type Early = std::thread::JoinHandle<Option<Vec<u32>>>;
+static EARLY: std::sync::Mutex<Option<Early>> = std::sync::Mutex::new(None);
+// Reads the photo beside the rest of the start, because the first window needs it at once.
+pub fn early() {
+    let work = std::thread::Builder::new().spawn(|| unsafe { pixels() });
+    *EARLY.lock().unwrap_or_else(|e| e.into_inner()) = work.ok();
+}
+fn take_early() -> Option<Early> {
+    EARLY.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+// The window is there. A photo that it did not need must not stay in memory.
+pub fn forget_early() {
+    take_early();
+}
+// The colors of the photo in its own size.
+unsafe fn pixels() -> Option<Vec<u32>> {
+    let stream = SHCreateMemStream(PHOTO.as_ptr(), PHOTO.len() as u32);
+    if stream.is_null() {
+        return None;
+    }
+    let stream = IStream::from_raw(stream);
+    let mut photo = null_mut();
+    if gp::GdipLoadImageFromStream(stream.as_raw(), &mut photo) != 0 {
+        return None;
+    }
+    let mut out = vec![0u32; PHOTO_W * PHOTO_H];
+    let mut data = gp::BitmapData {
+        Width: PHOTO_W as u32,
+        Height: PHOTO_H as u32,
+        Stride: PHOTO_W as i32 * 4,
+        PixelFormat: 0x22009,
+        Scan0: out.as_mut_ptr().cast(),
+        ..Default::default()
+    };
+    let all = gp::Rect { X: 0, Y: 0, Width: PHOTO_W as i32, Height: PHOTO_H as i32 };
+    // 1 | 4: only read, into our own memory.
+    let ok = gp::GdipBitmapLockBits(photo.cast(), &all, 5, 0x22009, &mut data) == 0;
+    if ok {
+        gp::GdipBitmapUnlockBits(photo.cast(), &mut data);
+    }
+    gp::GdipDisposeImage(photo);
+    ok.then_some(out)
+}
+// Where each dot of a line comes from: the first of two dots, and the share of the second in 256.
+fn sources(from: i32, count: usize, size: i32, own: usize) -> Vec<(usize, u32)> {
+    (0..count as i64)
+        .map(|i| {
+            let at = ((2 * (i - from as i64) + 1) * own as i64 * 128 / size as i64 - 128).clamp(0, (own as i64 - 1) * 256);
+            let first = (at / 256).min(own as i64 - 2);
+            (first as usize, (at - first * 256) as u32)
+        })
+        .collect()
+}
+// Enlarges the photo to the given place in a picture of w x h, on several processor cores.
+fn enlarge(photo: &[u32], (x, y, cw, ch): (i32, i32, i32, i32), w: usize, h: usize) -> Vec<u32> {
+    let blend = |a: u32, b: u32, k: u32| {
+        let part = |mask: u32| ((a & mask) * (256 - k) + (b & mask) * k) >> 8 & mask;
+        part(0xff00ff) | ((a >> 8 & 0xff) * (256 - k) + (b >> 8 & 0xff) * k) & 0xff00
+    };
+    let (cols, rows) = (sources(x, w, cw, PHOTO_W), sources(y, h, ch, PHOTO_H));
+    let mut out = vec![0u32; w * h];
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let part = h.div_ceil(cores);
+    std::thread::scope(|s| {
+        for (lines, rows) in out.chunks_mut(part * w).zip(rows.chunks(part)) {
+            let cols = &cols;
+            s.spawn(move || {
+                for (line, &(top, k)) in lines.chunks_mut(w).zip(rows) {
+                    let (a, b) = photo[top * PHOTO_W..(top + 2) * PHOTO_W].split_at(PHOTO_W);
+                    for (dot, &(left, j)) in line.iter_mut().zip(cols) {
+                        *dot = blend(blend(a[left], a[left + 1], j), blend(b[left], b[left + 1], j), k);
+                    }
+                }
+            });
+        }
+    });
+    out
+}
 impl Wallpaper {
     // Makes the photo in the size of the page, unless it is there already.
     unsafe fn fit(slot: &mut Option<Self>, dc: HDC, w: i32, h: i32) {
-        static PHOTO: &[u8] = include_bytes!("../assets/dusk.jpg");
         if slot.as_ref().is_some_and(|s| s.1 == w && s.2 == h) {
             return;
         }
@@ -422,7 +502,29 @@ impl Wallpaper {
         let (cw, ch) = (w.max(h * 1672 / 941), h.max(w * 941 / 1672));
         let (x, y) = ((w - cw) / 2, (h - ch) / 2);
         let (dragging, mut raw) = DRAG.get();
-        if raw.is_null() {
+        // Enlarging it ourselves takes a fraction of the time that GDI+ needs.
+        let mut done = false;
+        if !dragging && cw >= PHOTO_W as i32 {
+            // A little outside, as below.
+            let place = (x - 2, y - 2, cw + 4, ch + 4);
+            let photo = take_early().and_then(|t| t.join().ok().flatten()).or_else(|| pixels());
+            if let Some(photo) = photo {
+                let dots = enlarge(&photo, place, w as usize, h as usize);
+                let info = BITMAPINFO {
+                    bmiHeader: BITMAPINFOHEADER {
+                        biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                        biWidth: w,
+                        biHeight: -h,
+                        biPlanes: 1,
+                        biBitCount: 32,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                done = SetDIBitsToDevice(tmp, 0, 0, w as u32, h as u32, 0, 0, 0, h as u32, dots.as_ptr().cast(), &info, DIB_RGB_COLORS) != 0;
+            }
+        }
+        if raw.is_null() && !done {
             let g = Canvas::new(tmp);
             gp::GdipGraphicsClear(g.g, 0xff100e20);
             let stream = SHCreateMemStream(PHOTO.as_ptr(), PHOTO.len() as u32);
@@ -992,4 +1094,31 @@ pub unsafe fn paint() {
         }
     }
     EndPaint(hwnd(), &ps);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn enlarges_the_photo() {
+        let mut photo = vec![0x204060u32; PHOTO_W * PHOTO_H];
+        for line in photo.chunks_mut(PHOTO_W) {
+            line[PHOTO_W / 2..].fill(0xe0c0a0);
+        }
+        // Wide, high, larger than the screen on every side, and hardly more than one line.
+        for (w, h) in [(1920, 946), (1700, 1500), (5120, 1300), (1672, 941), (2000, 1), (1900, 3)] {
+            let (cw, ch) = (w.max(h * 1672 / 941), h.max(w * 941 / 1672));
+            let place = ((w - cw) / 2 - 2, (h - ch) / 2 - 2, cw + 4, ch + 4);
+            let out = enlarge(&photo, place, w as usize, h as usize);
+            assert_eq!(out.len(), (w * h) as usize);
+            for line in out.chunks(w as usize) {
+                assert_eq!((line[0], line[w as usize - 1]), (0x204060, 0xe0c0a0), "{w} x {h}");
+            }
+        }
+    }
+    #[test]
+    fn keeps_the_photo_in_its_own_size() {
+        let photo: Vec<u32> = (0..PHOTO_W * PHOTO_H).map(|i| (i as u32).wrapping_mul(2654435761) >> 8).collect();
+        assert!(enlarge(&photo, (0, 0, PHOTO_W as i32, PHOTO_H as i32), PHOTO_W, PHOTO_H) == photo);
+    }
 }

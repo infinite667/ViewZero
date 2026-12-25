@@ -30,6 +30,8 @@ thread_local! {
     static SCREEN: RefCell<Screen> = RefCell::default();
     // Someone moves the window or one of its edges.
     static DRAGGING: Cell<bool> = const { Cell::new(false) };
+    // While the first picture of the window is made.
+    static OPENING: Cell<bool> = const { Cell::new(false) };
     static STARTING: Cell<bool> = const {Cell::new(false)};
     static ENV: RefCell<Option<ICoreWebView2Environment>> = const { RefCell::new(None) };
     static PENDING: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
@@ -934,7 +936,9 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 }
             }
             let size = |r: &RECT| (r.right - r.left, r.bottom - r.top);
-            if !hwnd().is_null() && IsIconic(win) == 0 && size(&all[0]) != size(&all[2]) {
+            // Before the start is over, nobody sees the window.
+            let seen = IsWindowVisible(win) != 0 || OPENING.get();
+            if !hwnd().is_null() && seen && IsIconic(win) == 0 && size(&all[0]) != size(&all[2]) {
                 let (w, h) = size(&all[0]);
                 let (old_w, old_h) = size(&all[2]);
                 if (w > old_w || h > old_h) && !DRAGGING.get() {
@@ -1307,6 +1311,9 @@ pub fn run() {
             CoUninitialize();
             return;
         }
+        if !std::env::args_os().any(|a| a == "--open") {
+            darkus::early();
+        }
         let module = GetModuleHandleW(null());
         let name = wide("ViewZero");
         let class = WNDCLASSW {
@@ -1415,7 +1422,10 @@ pub fn run() {
         SetTimer(win, 2, 5000, None);
         clear::begin();
         dispatch(Event::Start);
+        OPENING.set(true);
         ShowWindow(win, if beside.is_some() { SW_SHOW } else { SW_MAXIMIZE });
+        OPENING.set(false);
+        darkus::forget_early();
         if SCREEN.with_borrow(|s| s.home) {
             SetFocus(SEARCH.get());
         }

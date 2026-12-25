@@ -2,6 +2,10 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.6
+
+- Bug fix, slower start: Since 0.5.3, ViewZero took about three times as long to show its window. It now opens about twice as fast as 0.5.5.
+
 ## 0.5.5
 
 - Questions: A question from a page, such as opening another app or using your camera, now appears at the top, right under the address. It used to be in the middle of the window. It also has rounder corners.
