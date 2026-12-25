@@ -114,6 +114,12 @@
     const LISTS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams"];
     const player = r => { if (r && typeof r == "object") for (const n of LISTS) if (n in r) delete r[n]; };
     const short = e => e?.command?.reelWatchEndpoint?.adClientParams?.isAd;
+    // Where YouTube planned an advert, its server also holds the video back for a while, even when nobody shows the
+    // advert. So the page asks for the video without adverts, the way YouTube itself does for previews.
+    const ask = q => {
+      const c = q?.playbackContext?.contentPlaybackContext;
+      if (c && typeof c == "object") c.isInlinePlaybackNoAd = true;
+    };
     // The adverts between the videos on a page, in search and beside a video.
     const BOXES = ["adSlotRenderer", "searchPyvRenderer", "promotedVideoRenderer", "promotedSparklesWebRenderer", "promotedSparklesTextSearchRenderer", "displayAdRenderer", "inFeedAdLayoutRenderer", "actionCompanionAdRenderer", "playerLegacyDesktopWatchAdsRenderer"];
     const box = v => BOXES.some(n => n in v) || v.targetId == "engagement-panel-ads" || v.engagementPanelSectionListRenderer?.targetId == "engagement-panel-ads";
@@ -142,6 +148,11 @@
       } catch {}
       return data;
     };
+    wrap({ prototype: JSON }, "stringify", (f, self, args) => {
+      const v = args[0];
+      if (v !== null && typeof v == "object" && (v.playbackContext || v.playerRequest)) try { ask(v); ask(v.playerRequest); } catch {}
+      return call(f, self, args);
+    });
     wrap({ prototype: JSON }, "parse", (f, self, args) => clean(call(f, self, args)));
     wrap(window.Response, "json", (f, self, args) => call(f, self, args).then(clean));
     const d = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, "response"), own = d.get;

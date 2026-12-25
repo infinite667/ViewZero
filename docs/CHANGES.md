@@ -2,6 +2,13 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.7
+
+- Bug fix, ads on video sites: Some sites opened an ad in a new tab when you clicked on a video or on the next episode. They borrowed your click inside the player for the page around it. ViewZero now recognises this and stops the ad. The same goes for ads that open when you click on an empty place, or from the player itself.
+- YouTube: In countries with ads, YouTube can hold a video back for the time of the ad it had planned. ViewZero now asks for the video without ads when you go from one video to the next.
+- Bug fix, white dots: The search box showed two dots and a small line. They were left over from its grey text. The text now stays whole until you type.
+- Bug fix, right-click menu: The search box on the start page and the address bar now have the round ViewZero menu, not the white one of Windows. The small text fields in ViewZero's other windows have a dark one.
+
 ## 0.5.6
 
 - YouTube without adverts: Adverts before, during and after a video no longer play, and those on the home page, in search and beside a video are gone. ViewZero takes them out before YouTube can show them, so there is nothing to skip. If you turn the Shield off for YouTube, they come back.

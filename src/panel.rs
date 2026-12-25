@@ -1069,6 +1069,11 @@ fn click(c: Click) {
                         group(id);
                     }
                 }
+                site::Pick::Text(field, m, w, l) => unsafe {
+                    hide();
+                    SetFocus(field as HWND);
+                    SendMessageW(field as HWND, m, w, l);
+                },
                 site::Pick::Reopen => {
                     hide();
                     command(Reopen);

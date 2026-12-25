@@ -865,8 +865,24 @@ unsafe extern "system" fn edit_proc(
     _: usize,
     _: usize,
 ) -> isize {
+    if msg == WM_CONTEXTMENU {
+        site::text_menu(win, lp);
+        return 0;
+    }
     let result = DefSubclassProc(win, msg, wp, lp);
-    if msg == WM_PAINT && GetWindowTextLengthW(win) == 0 {
+    // Asking for the length is a message too, so only ask where it matters.
+    let empty = || GetWindowTextLengthW(win) == 0;
+    // Windows wipes the hint on these, except for its lowest row, so draw all of it again.
+    let wiped = match msg {
+        WM_SETFOCUS | WM_KILLFOCUS | WM_CHAR | WM_KEYDOWN | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_SETTEXT | WM_CUT | WM_CLEAR | WM_UNDO | WM_SETFONT | 0xb1 => true,
+        WM_MOUSEMOVE => wp & 1 != 0,
+        _ => false,
+    };
+    if wiped && empty() {
+        InvalidateRect(win, null(), 1);
+    }
+    if msg == WM_PAINT && empty() {
+        HideCaret(win);
         let dc = GetDC(win);
         let mut r = RECT::default();
         GetClientRect(win, &mut r);
@@ -883,6 +899,7 @@ unsafe extern "system" fn edit_proc(
             false,
         );
         ReleaseDC(win, dc);
+        ShowCaret(win);
     }
     if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
         redraw();
@@ -896,6 +913,16 @@ unsafe extern "system" fn edit_proc(
         _ => {}
     }
     result
+}
+// The small text fields in ViewZero's windows keep the menu that Windows draws. This makes it dark.
+unsafe fn dark_menus() {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    let lib = LoadLibraryExW(wide("uxtheme.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+    // It has only a number. 2 is "always dark".
+    if let Some(f) = (!lib.is_null()).then(|| GetProcAddress(lib, 135 as *const u8)).flatten() {
+        let mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
+        mode(2);
+    }
 }
 // How wide the unseen edge of a window is, where the mouse resizes it.
 unsafe fn edge(win: HWND) -> i32 {
@@ -1313,6 +1340,7 @@ pub fn run() {
         }
         if !std::env::args_os().any(|a| a == "--open") {
             darkus::early();
+            dark_menus();
         }
         let module = GetModuleHandleW(null());
         let name = wide("ViewZero");

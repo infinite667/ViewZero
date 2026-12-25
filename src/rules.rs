@@ -56,6 +56,36 @@ pub fn tab_under(
         && !to.is_empty()
         && owner(&from) != owner(&to)
 }
+// Windows where people sign in or pay. Pages inside other pages open these for good reasons.
+#[cfg(any(windows, test))]
+const SIGN_IN: [&str; 9] = [
+    "accounts.google.com",
+    "appleid.apple.com",
+    "login.microsoftonline.com",
+    "login.live.com",
+    "github.com",
+    "www.facebook.com",
+    "discord.com",
+    "www.paypal.com",
+    "id.twitch.tv",
+];
+// A new window that belongs neither to the page nor to the frame that asks for it.
+#[cfg(any(windows, test))]
+pub fn stranger(page: &str, frame: &str, to: &str) -> bool {
+    let (page, frame, to) = (hostname(page), hostname(frame), hostname(to));
+    !page.is_empty()
+        && !frame.is_empty()
+        && !to.is_empty()
+        && owner(&to) != owner(&page)
+        && owner(&to) != owner(&frame)
+        && !SIGN_IN.contains(&to.as_str())
+}
+// The link under the mouse leads to the site that is about to open.
+#[cfg(any(windows, test))]
+pub fn same_site(a: &str, b: &str) -> bool {
+    let (a, b) = (hostname(a), hostname(b));
+    !a.is_empty() && owner(&a) == owner(&b)
+}
 // An ad trick: a click opens a copy of the page it was made on, and the link is never followed.
 #[cfg(any(windows, test))]
 pub fn copy_of(from: &str, to: &str) -> bool {
@@ -208,6 +238,17 @@ mod tests {
         assert!(copy_of("https://a.b/list/1/", "https://a.b/list/1#x"));
         assert!(!copy_of("https://a.b/list/1", "https://a.b/list/2"));
         assert!(!copy_of("", ""));
+    }
+    #[test]
+    fn embedded_player() {
+        let (page, player) = ("https://movies.site.eu/player?id=1", "https://player.stream.to/tv/1");
+        assert!(stranger(page, player, "https://ads.advert.cfd/x"));
+        assert!(!stranger(page, player, "https://www.stream.to/"));
+        assert!(!stranger(page, player, "https://www.site.eu/next"));
+        assert!(!stranger(page, player, "https://accounts.google.com/o/oauth2"));
+        assert!(!stranger(page, "", "https://ads.advert.cfd/x"));
+        assert!(same_site("https://t.example.com/a", "https://example.com/b"));
+        assert!(!same_site("", ""));
     }
     #[test]
     fn page_left_behind() {

@@ -15,6 +15,8 @@ pub struct Popup {
     // Opened with Ctrl, so the page in front stays.
     pub behind: bool,
     from: String,
+    // The frame that asked for an empty tab after a doubtful click.
+    embed: Option<String>,
     args: ICoreWebView2NewWindowRequestedEventArgs,
     deferral: ICoreWebView2Deferral,
 }
@@ -53,6 +55,7 @@ pub const UPGRADE: u32 = WM_APP + 7;
 pub const SCREEN_MODE: u32 = WM_APP + 8;
 pub const ENGINE_LOST: u32 = WM_APP + 9;
 pub const BLOCKED: u32 = WM_APP + 11;
+const DECIDE: usize = 0x565a50;
 pub const CONTEXT: u32 = WM_APP + 12;
 pub const NOTICE_TIMER: usize = 4;
 
@@ -68,7 +71,7 @@ pub fn attach(id: u64, view: Option<&View>) {
     });
     if let Some(p) = popup {
         if let Some(v) = view {
-            v.shield.opened_by(&p.from);
+            v.shield.opened_by(&p.from, p.embed.clone());
         }
         unsafe { p.finish(view.map(|v| &v.web)) }
     }
@@ -369,6 +372,57 @@ pub fn end_notice() {
         }
     }
 }
+// The address of the visible link under the mouse, or of the one that the keyboard is on.
+const HOVERED: &str = "(()=>{let r=document,a;for(;;){a=r.querySelector('a[href]:hover')||a;const h=[...r.querySelectorAll(':hover')].pop();if(!h||!h.shadowRoot)break;r=h.shadowRoot}a=a||(document.activeElement&&document.activeElement.closest('a[href]'));return a&&(a.innerText.trim()||a.querySelector('img,svg,picture,video'))?a.href:''})()";
+// Who asks for a new window.
+struct Asker {
+    // The address of the frame, or of the one around it when it is empty.
+    source: String,
+    // The number of the frame itself.
+    id: u32,
+    empty: bool,
+}
+unsafe fn asker(a: &ICoreWebView2NewWindowRequestedEventArgs) -> Option<Asker> {
+    let mut info = a.cast::<ICoreWebView2NewWindowRequestedEventArgs3>().ok()?.OriginalSourceFrameInfo().ok()?;
+    let mut first = None;
+    for _ in 0..8 {
+        let more = info.cast::<ICoreWebView2FrameInfo2>().ok()?;
+        let (mut uri, mut id) = (PWSTR::null(), 0);
+        info.Source(&mut uri).ok()?;
+        more.FrameId(&mut id).ok()?;
+        let source = take_pwstr(uri);
+        let empty = first.is_some();
+        let id = *first.get_or_insert(id);
+        if allowed(&source) {
+            return Some(Asker { source, id, empty });
+        }
+        info = more.ParentFrameInfo().ok()?;
+    }
+    None
+}
+// The page waits, and can answer nothing, until ViewZero has decided about its new window. The report of the
+// click is on its way by then, so the decision follows a moment later.
+type Held = (Popup, String, Rc<Shield>);
+thread_local! { static HELD: RefCell<Vec<Held>> = const { RefCell::new(vec![]) }; }
+unsafe extern "system" fn decide(win: HWND, _: u32, id: usize, _: u32) {
+    KillTimer(win, id);
+    for (mut popup, source, shield) in HELD.take() {
+        if !shield.borrowed() {
+            post(Event::Popup(popup));
+        } else if blank(&popup.url) {
+            popup.embed = Some(source);
+            post(Event::Popup(popup));
+        } else {
+            refuse(&popup.args, &popup.deferral, &popup.url, &shield);
+        }
+    }
+}
+unsafe fn refuse(args: &ICoreWebView2NewWindowRequestedEventArgs, deferral: &ICoreWebView2Deferral, url: &str, shield: &Shield) {
+    let _ = args.SetHandled(true);
+    let _ = deferral.Complete();
+    shield.note(url, "popup");
+    PostMessageW(hwnd(), BLOCKED, 0, 0);
+}
 // Goes to the link under the mouse, because the page cancelled the click on it.
 fn follow(web: &ICoreWebView2, shield: &Rc<Shield>) {
     let (target, shield) = (web.clone(), shield.clone());
@@ -386,6 +440,7 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
     let mut token = 0;
     menu(web)?;
     reset_saved(&web.cast::<ICoreWebView2_13>()?.Profile()?);
+    shield.frames(web)?;
     let shield = shield.clone();
     web.add_NewWindowRequested(
         &NewWindowRequestedEventHandler::create(Box::new(move |web, a| {
@@ -436,16 +491,37 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
                     return a.SetHandled(true);
                 }
             }
+            let asker = asker(&a).filter(|_| !chosen && !free && shield.enabled());
             let deferral = a.GetDeferral()?;
             let held = |key: u16| GetAsyncKeyState(key as i32) < 0;
-            post(Event::Popup(Popup {
-                url,
-                opener: id,
-                behind: held(VK_CONTROL) && !held(VK_SHIFT) && GetForegroundWindow() == hwnd(),
-                from,
-                args: a,
-                deferral,
-            }));
+            let behind = held(VK_CONTROL) && !held(VK_SHIFT) && GetForegroundWindow() == hwnd();
+            let mut popup = Popup { url, opener: id, behind, from, embed: None, args: a, deferral };
+            let Some(asker) = asker.filter(|f| blank(&popup.url) || crate::rules::stranger(&popup.from, &f.source, &popup.url)) else {
+                post(Event::Popup(popup));
+                return Ok(());
+            };
+            if !shield.inside(asker.id) {
+                HELD.with_borrow_mut(|h| h.push((popup, asker.source, shield.clone())));
+                SetTimer(hwnd(), DECIDE, 60, Some(decide));
+            } else if !asker.empty && crate::rules::same_site(&asker.source, &popup.from) {
+                post(Event::Popup(popup));
+            } else if blank(&popup.url) {
+                popup.embed = Some(asker.source);
+                post(Event::Popup(popup));
+            } else {
+                // The frame can answer again once its window is refused. A real link in it still opens.
+                let _ = popup.args.SetHandled(true);
+                let _ = popup.deferral.Complete();
+                let page = shield.clone();
+                shield.clone().ask(asker.id, HOVERED, move |link| {
+                    if crate::rules::same_site(&link, &popup.url) {
+                        post(Event::Open(popup.url));
+                    } else {
+                        page.note(&popup.url, "popup");
+                        PostMessageW(hwnd(), BLOCKED, 0, 0);
+                    }
+                });
+            }
             Ok(())
         })),
         &mut token,
@@ -579,6 +655,8 @@ pub enum Pick {
     Reopen,
     Engine(i32),
     Tool(u32),
+    // A message for the text field, with its two values.
+    Text(usize, u32, usize, isize),
     More(Vec<Entry>),
 }
 #[derive(Clone)]
@@ -746,6 +824,42 @@ pub fn open_menu() {
         }
         panel::context(entries, at);
     }
+}
+// The menu of the address bar and of the search box on the start page.
+pub unsafe fn text_menu(field: HWND, at: isize) {
+    SetFocus(field);
+    suggest::hide();
+    let (mut from, mut to) = (0u32, 0u32);
+    SendMessageW(field, 0xb0, &raw mut from as usize, &raw mut to as isize);
+    let some = from != to;
+    let any = GetWindowTextLengthW(field) > 0;
+    let undo = SendMessageW(field, 0xc6, 0, 0) != 0;
+    let paste = windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable(13) != 0;
+    let item = |label: &str, icon: u16, key: &str, enabled: bool, m: u32, w: usize, l: isize| Entry::Item {
+        label: label.into(),
+        key: key.into(),
+        icon,
+        enabled,
+        pick: Pick::Text(field as usize, m, w, l),
+    };
+    let list = vec![
+        item("Undo", 0xe7a7, "Ctrl+Z", undo, WM_UNDO, 0, 0),
+        Entry::Line,
+        item("Cut", 0xe8c6, "Ctrl+X", some, WM_CUT, 0, 0),
+        item("Copy", 0xe8c8, "Ctrl+C", some, WM_COPY, 0, 0),
+        item("Paste", 0xe77f, "Ctrl+V", paste, WM_PASTE, 0, 0),
+        item("Delete", 0xe74d, "Del", some, WM_CLEAR, 0, 0),
+        Entry::Line,
+        item("Select all", 0xe8b3, "Ctrl+A", any, 0xb1, 0, -1),
+    ];
+    // Opened with the keyboard, it has no place of its own.
+    let mut p = POINT { x: at as i16 as i32, y: (at >> 16) as i16 as i32 };
+    if at == -1 {
+        let mut r = RECT::default();
+        GetWindowRect(field, &mut r);
+        p = POINT { x: r.left, y: r.bottom + px(6) };
+    }
+    panel::context(list, p);
 }
 // Every request needs an answer, or the page stays without a menu.
 pub fn close_menu(command: Option<i32>) {
