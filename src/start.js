@@ -114,11 +114,26 @@
     const LISTS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams"];
     const player = r => { if (r && typeof r == "object") for (const n of LISTS) if (n in r) delete r[n]; };
     const short = e => e?.command?.reelWatchEndpoint?.adClientParams?.isAd;
+    // The adverts between the videos on a page, in search and beside a video.
+    const BOXES = ["adSlotRenderer", "searchPyvRenderer", "promotedVideoRenderer", "promotedSparklesWebRenderer", "promotedSparklesTextSearchRenderer", "displayAdRenderer", "inFeedAdLayoutRenderer", "actionCompanionAdRenderer", "playerLegacyDesktopWatchAdsRenderer"];
+    const box = v => BOXES.some(n => n in v) || v.targetId == "engagement-panel-ads" || v.engagementPanelSectionListRenderer?.targetId == "engagement-panel-ads";
+    const advert = v => v !== null && typeof v == "object" && (box(v) || (v.richItemRenderer?.content && box(v.richItemRenderer.content)));
+    const page = top => {
+      const open = [top];
+      while (open.length) {
+        const v = open.pop();
+        if (Array.isArray(v)) {
+          if (v.some(advert)) v.splice(0, v.length, ...v.filter(e => !advert(e)));
+        } else for (const n in v) if (advert(v[n])) delete v[n];
+        for (const n in v) if (v[n] !== null && typeof v[n] == "object") open.push(v[n]);
+      }
+    };
     const clean = data => {
       try {
         // Some answers hold several parts. A long list is something else.
         const parts = Array.isArray(data) ? (data.length < 50 ? data : []) : [data];
         for (const p of parts) if (p && typeof p == "object") {
+          if (p.responseContext) page(p);
           player(p);
           player(p.playerResponse);
           player(p.endpoint?.watchEndpoint?.unserializedPrefetchData?.playerResponse);
@@ -133,9 +148,11 @@
     d.get = new Proxy(own, { apply: (f, self, args) => { const r = call(f, self, args); return self.responseType == "json" ? clean(r) : r; } });
     real.set(d.get, own);
     Object.defineProperty(XMLHttpRequest.prototype, "response", d);
-    // The first video of a page comes inside the page itself.
-    let first;
-    Object.defineProperty(window, "ytInitialPlayerResponse", { get: () => first, set: v => { first = clean(v); }, enumerable: true, configurable: true });
+    // The first video and the first list of a page come inside the page itself.
+    for (const n of ["ytInitialPlayerResponse", "ytInitialData", "ytInitialReelWatchSequenceResponse"]) {
+      let now;
+      Object.defineProperty(window, n, { get: () => now, set: v => { now = clean(v); }, enumerable: true, configurable: true });
+    }
   };
 
   // ---- Privacy

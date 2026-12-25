@@ -130,7 +130,7 @@ fn private_and_filtering() {
             "\"mode=regular\""
         );
         // Elsewhere nothing is taken out. On YouTube the adverts are gone before the page can read them.
-        let ads = r#"(()=>{const s='{"adPlacements":[1],"videoDetails":{"title":"a"},"playerResponse":{"adSlots":[1],"x":2}}';window.ytInitialPlayerResponse={playerAds:[1],x:3};return JSON.stringify([JSON.parse(s),window.ytInitialPlayerResponse])})()"#;
+        let ads = r#"(()=>{const s='{"adPlacements":[1],"videoDetails":{"title":"a"},"playerResponse":{"adSlots":[1],"x":2}}';const list={responseContext:{},a:[{adSlotRenderer:{}},{richItemRenderer:{content:{adSlotRenderer:{}}}},{richItemRenderer:{content:{video:1}}}],masthead:{adSlotRenderer:{}}};window.ytInitialPlayerResponse={playerAds:[1],x:3};return JSON.stringify([JSON.parse(s),window.ytInitialPlayerResponse,JSON.parse(JSON.stringify(list))])})()"#;
         assert!(script(&normal, ads).contains("adSlots"));
         let ((tx, rx), (again, back)) = (channel(), channel());
         normal
@@ -148,7 +148,7 @@ fn private_and_filtering() {
         normal.navigate("https://www.youtube.com/watch?v=test");
         wait_with_pump(rx).unwrap();
         let left: String = serde_json::from_str(&script(&normal, ads)).unwrap();
-        assert_eq!(left, r#"[{"videoDetails":{"title":"a"},"playerResponse":{"x":2}},{"x":3}]"#);
+        assert_eq!(left, r#"[{"videoDetails":{"title":"a"},"playerResponse":{"x":2}},{"x":3},{"responseContext":{},"a":[{"richItemRenderer":{"content":{"video":1}}}]}]"#);
         normal.navigate("https://viewzero.invalid/");
         wait_with_pump(back).unwrap();
         let shot = path.with_extension("png");
