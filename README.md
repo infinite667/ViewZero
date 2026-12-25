@@ -43,7 +43,7 @@
 
 **ViewZero** is a small browser written in Rust. It uses the web engine of your system instead of bringing its own, so it stays light.
 
-It focuses on three things: performance, privacy and low use of resources. On our test PC the Windows home screen opened in 0.2 seconds and used 3.4 MB of memory. The web engine starts when you need it, and tabs you leave alone go to sleep.
+It focuses on three things: performance, privacy and low use of resources. On our test PC the Windows home screen opened in 0.08 seconds and used about 4 MB of memory. The web engine starts when you need it, and tabs you leave alone go to sleep.
 
 ---
 
@@ -56,8 +56,8 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Type | Web browser |
 | Programming Language | Rust |
 | Platforms | Windows, Linux, macOS |
-| Setup Size | 6.6 MB on Windows |
-| Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules |
+| Setup Size | 6.7 MB on Windows |
+| Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules, no adverts in YouTube videos on Windows |
 | Updates | From GitHub, after asking you (Windows) |
 | Licence | Source available |
 | Status | Early version |
@@ -95,20 +95,22 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 
 ## Comparison
 
-We tested ViewZero beside Chrome, Brave and Firefox on one Windows 11 PC on 23 December 2026. Lower is better.
+We tested ViewZero beside Chrome, Brave and Firefox on one Windows 11 PC on 25 December 2026. Rows marked with * are from 23 December. Lower is better, except for the ad-blocking tests.
 
 | Measurement | ViewZero | Chrome | Brave | Firefox |
 |---|---:|---:|---:|---:|
-| Window on the screen | **0.04 s** | 0.22 s | 0.25 s | 0.50 s |
-| Simple page visible | **0.41 s** | 0.43 s | 1.03 s | 0.82 s |
-| Install time | **0.2 s** | 16.8 s | Not measured | 24.6 s |
-| Setup file | **6.6 MB** | 167.3 MB | 167.6 MB | 92.9 MB |
-| Space on the disk | **10.3 MB** | 518 MB | 1,114 MB | 362 MB |
-| Memory, home screen | **4 MB** | 366 MB | 395 MB | 755 MB |
-| Memory, Wikipedia article | **255 MB** | 312 MB | 311 MB | 807 MB |
-| Memory, news site | **358 MB** | 429 MB | 459 MB | 856 MB |
+| Start page ready | **0.08 s** | 0.54 s | 1.71 s | 1.05 s |
+| Window on the screen | **0.07 s** | 0.24 s | 0.27 s | 0.22 s |
+| Ad-blocking tests, average | **96%** | 6% | 72% | 8% |
+| Simple page visible * | **0.41 s** | 0.43 s | 1.03 s | 0.82 s |
+| Install time * | **0.2 s** | 16.8 s | Not measured | 24.6 s |
+| Setup file | **6.7 MB** | 167.3 MB | 167.6 MB | 92.9 MB |
+| Space on the disk | **10.3 MB** | 518 MB | 551 MB | 362 MB |
+| Memory, home screen | **4 MB** | 301 MB | 365 MB | 701 MB |
+| Memory, Wikipedia article | **266 MB** | 300 MB | 356 MB | 706 MB |
+| Memory, news site * | **358 MB** | 429 MB | 459 MB | 856 MB |
 
-ViewZero is this small because it uses Microsoft WebView2, the web engine that Windows 11 already has. WebView2 takes about 658 MB, which is not counted in "Space on the disk". Its memory is counted.
+ViewZero is this small because it uses Microsoft WebView2, the web engine that Windows 11 already has. WebView2 takes about 658 MB, which is not counted in "Space on the disk". Its memory is counted as soon as it runs. On the home screen it has not started yet, because ViewZero starts it when you open the first website.
 
 ✓ means built in, without an extension. ✗ means not built in.
 
@@ -136,10 +138,12 @@ ViewZero is this small because it uses Microsoft WebView2, the web engine that W
 <summary>How it was tested</summary>
 
 - PC: AMD Ryzen 5 5600H, 14 GB of memory, no antivirus active.
-- Versions: ViewZero 0.4.7, Chrome 159.0.8154.113, Brave 1.101.68, Firefox 162.0.2, each with a new, empty profile. The features and the setup size of ViewZero are those of 0.4.8.
-- Start times are the middle of 5 starts. All browsers had been started before. The simple page was stored on the same PC.
-- Memory is the private memory of all processes, including WebView2 for ViewZero. Home screen: middle of 3 runs. Websites: average of 2 runs. News sites change, so expect other numbers on other days.
-- Installs ran from full offline setups without windows. The ViewZero setup was timed with a test build that skips the shortcuts and the Windows registration. Brave was already on the PC, so its install was not timed, and 564 MB of its folder is a copy of its installer.
+- Versions: ViewZero 0.5.6 (0.4.7 in the rows marked with *), Chrome 159.0.8154.113, Brave 1.101.68, Firefox 162.0.2, each with a new, empty profile.
+- Start page ready and window on the screen: read from the screen itself, middle of 8 starts, with large windows. All browsers had been started before. ViewZero shows its finished start page at once, the others first show an empty window.
+- Ad-blocking tests: average of the scores of adblock.turtlecute.org (98, 7, 63 and 7), superadblocktest.com (89, 12, 67 and 13) and adblockbench.com (100, 0, 86 and 4), with the standard settings of each browser, after the block lists had been loaded. The scores can change a little from run to run.
+- Simple page visible: middle of 5 starts. The page was stored on the same PC.
+- Memory is the private memory of all processes, including WebView2 for ViewZero. Home screen: one run, 10 seconds after the start. Websites: average of 2 runs. News sites change, so expect other numbers on other days.
+- Installs ran from full offline setups without windows. The ViewZero setup was timed with a test build that skips the shortcuts and the Windows registration. Brave was already on the PC, so its install was not timed. Its space on the disk is that of the unpacked version.
 
 </details>
 
