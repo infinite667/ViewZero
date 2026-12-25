@@ -28,8 +28,10 @@ const WIDTH: i32 = 420;
 const PAD: i32 = 22;
 const RADIUS: i32 = 16;
 // The room for the shadow around it.
-const EDGE: i32 = 18;
+pub const EDGE: i32 = 18;
+const BACK: u32 = 0x14121b;
 const CLASS: windows::core::PCWSTR = windows::core::w!("ViewZeroQuestion");
+pub const NOTICE: windows::core::PCWSTR = windows::core::w!("ViewZeroNotice");
 pub fn init() {
     unsafe {
         let class = WNDCLASSW {
@@ -40,6 +42,7 @@ pub fn init() {
             ..Default::default()
         };
         RegisterClassW(&class);
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(DefWindowProcW), lpszClassName: NOTICE.0, ..class });
     }
 }
 pub fn open() -> bool {
@@ -219,7 +222,7 @@ fn button(count: usize, i: usize, h: i32) -> RECT {
 }
 unsafe fn paint(dc: HDC, a: &Ask, h: i32) {
     let g = darkus::Canvas::new(dc);
-    g.panel(rect(0, 0, WIDTH, h + 1), 0, 0x14121b);
+    g.panel(rect(0, 0, WIDTH, h + 1), 0, BACK);
     text_height(dc, a, true);
     for (i, label) in a.buttons.iter().enumerate() {
         let r = button(a.buttons.len(), i, h);
@@ -283,6 +286,40 @@ fn dot(color: u32, away: f32, line: f32, edge: f32) -> u32 {
     out
 }
 unsafe fn draw(win: HWND) {
+    card(win, |dc, h| {
+        with(win, |a| paint(dc, a, h));
+    });
+}
+const LINE: (i32, i32, u32) = (14, 600, 0xf7f5ff);
+// The size of a notice with this text, in real dots and without the shadow.
+pub unsafe fn notice_size(text: &str, most: i32) -> (i32, i32) {
+    let dc = GetDC(null_mut());
+    let f = darkus::font(LINE.0, LINE.1);
+    let old = SelectObject(dc, f);
+    let mut r = RECT::default();
+    DrawTextW(dc, wide(text).as_mut_ptr(), -1, &mut r, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+    SelectObject(dc, old);
+    DeleteObject(f);
+    ReleaseDC(null_mut(), dc);
+    ((r.right + 2 * px(28)).min(most), px(48))
+}
+// A short message in the same style, without buttons.
+pub unsafe fn notice(win: HWND, text: &str) {
+    let w = size(win).0;
+    card(win, |dc, h| {
+        let g = darkus::Canvas::new(dc);
+        g.panel(RECT { left: 0, top: 0, right: w, bottom: px(h + 1) }, 0, BACK);
+        let f = darkus::font(LINE.0, LINE.1);
+        let old = SelectObject(dc, f);
+        let mut r = RECT { left: px(14), top: 0, right: w - px(14), bottom: px(h) };
+        SetTextColor(dc, rgb(LINE.2));
+        DrawTextW(dc, wide(text).as_mut_ptr(), -1, &mut r, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+        SelectObject(dc, old);
+        DeleteObject(f);
+    });
+}
+// Puts a drawing on a window with smooth corners, a border and a shadow.
+unsafe fn card(win: HWND, paint: impl FnOnce(HDC, i32)) {
     let (w, h) = size(win);
     let edge = px(EDGE);
     let (wide, high) = (w + 2 * edge, h + 2 * edge);
@@ -290,7 +327,7 @@ unsafe fn draw(win: HWND) {
     let (all, all_map, all_old, to) = picture(wide, high);
     if !from.is_null() && !to.is_null() {
         SetBkMode(card, TRANSPARENT as i32);
-        with(win, |a| paint(card, a, h * 96 / SCALE.get()));
+        paint(card, h * 96 / SCALE.get());
         GdiFlush();
         for y in 0..high {
             for x in 0..wide {

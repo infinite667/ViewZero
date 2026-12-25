@@ -5,6 +5,7 @@ ViewZero shows this list after an update. Put the newest version first. Write ev
 ## 0.5.5
 
 - Questions: A question from a page, such as opening another app or using your camera, now appears at the top, right under the address. It used to be in the middle of the window. It also has rounder corners.
+- Notices: Short messages, such as the one about a new version, were on a white background and could be cut off. They now have the dark look of ViewZero, with room at the sides.
 - Brave Search: You can now choose Brave Search as your search engine in Privacy. Google is still the default.
 
 ## 0.5.4
