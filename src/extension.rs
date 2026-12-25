@@ -755,7 +755,6 @@ unsafe fn run(page: &ICoreWebView2, job: Job) -> WinResult<()> {
                             })),
                         ),
                         _ => {
-                            let id = id.clone();
                             e.Remove(&BrowserExtensionRemoveCompletedHandler::create(Box::new(
                                 move |_| {
                                     let _ = std::fs::remove_dir_all(folder().join(&id));
@@ -902,7 +901,7 @@ unsafe fn open_window(url: String, large: bool) {
         SHOWN.set(Some(c.clone()));
         fill();
         listen(&web, &url, large)?;
-        let (page, c, url) = (web.clone(), c.clone(), url.clone());
+        let page = web.clone();
         web.AddScriptToExecuteOnDocumentCreated(
             PCWSTR(wide(TABS).as_ptr()),
             &AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {

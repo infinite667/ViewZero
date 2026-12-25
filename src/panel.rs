@@ -2114,7 +2114,7 @@ impl Draw<'_> {
             self.button(
                 rect(290, self.y + 10, 73, 30),
                 if on { "On" } else { "Off" },
-                Click::Pause(host.clone()),
+                Click::Pause(host),
                 on,
             );
         }

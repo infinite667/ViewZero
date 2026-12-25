@@ -983,11 +983,12 @@ pub unsafe fn paint() {
         // Behind the page, until the web engine has drawn it in the new size.
         let side = dock::width();
         if height < h {
-            Canvas::new(dc).panel(rect(0, height, w - side, h - height), 0, BG);
-        }
-        // Behind the developer tools, down to the bottom.
-        if side > 0 && height < h {
-            Canvas::new(dc).panel(rect(w - side, height, side, h - height), 0, PANEL);
+            let g = Canvas::new(dc);
+            g.panel(rect(0, height, w - side, h - height), 0, BG);
+            // Behind the developer tools, down to the bottom.
+            if side > 0 {
+                g.panel(rect(w - side, height, side, h - height), 0, PANEL);
+            }
         }
     }
     EndPaint(hwnd(), &ps);
