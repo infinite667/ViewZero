@@ -870,7 +870,19 @@ unsafe extern "system" fn edit_proc(
         return 0;
     }
     let result = DefSubclassProc(win, msg, wp, lp);
-    if msg == WM_PAINT && GetWindowTextLengthW(win) == 0 {
+    // Asking for the length is a message too, so only ask where it matters.
+    let empty = || GetWindowTextLengthW(win) == 0;
+    // Windows wipes the hint on these, except for its lowest row, so draw all of it again.
+    let wiped = match msg {
+        WM_SETFOCUS | WM_KILLFOCUS | WM_CHAR | WM_KEYDOWN | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_SETTEXT | WM_CUT | WM_CLEAR | WM_UNDO | WM_SETFONT | 0xb1 => true,
+        WM_MOUSEMOVE => wp & 1 != 0,
+        _ => false,
+    };
+    if wiped && empty() {
+        InvalidateRect(win, null(), 1);
+    }
+    if msg == WM_PAINT && empty() {
+        HideCaret(win);
         let dc = GetDC(win);
         let mut r = RECT::default();
         GetClientRect(win, &mut r);
@@ -887,6 +899,7 @@ unsafe extern "system" fn edit_proc(
             false,
         );
         ReleaseDC(win, dc);
+        ShowCaret(win);
     }
     if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
         redraw();
