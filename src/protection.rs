@@ -185,6 +185,10 @@ impl Shield {
                         }
                         return Ok(());
                     }
+                    // The page stays, and the web engine reports the link before it opens an app.
+                    if outside::link(&url) {
+                        return Ok(());
+                    }
                     if allowed(&url) && state.advert(id, &url, clicked.as_bool()) {
                         a.SetCancel(true)?;
                         return Ok(());

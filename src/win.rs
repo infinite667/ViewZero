@@ -92,6 +92,8 @@ mod question;
 mod stray;
 #[path = "protection.rs"]
 mod protection;
+#[path = "outside.rs"]
+mod outside;
 #[path = "record.rs"]
 mod record;
 #[path = "site.rs"]
@@ -345,9 +347,16 @@ impl View {
             &mut token,
         )?;
         v.add_LaunchingExternalUriScheme(
-            &LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, a| {
-                if let Some(a) = a {
+            &LaunchingExternalUriSchemeEventHandler::create(Box::new(|web, a| {
+                if let (Some(web), Some(a)) = (web, a) {
+                    // The web engine never opens an app by itself. ViewZero asks in its own window.
                     a.SetCancel(true)?;
+                    let (mut uri, mut from) = (PWSTR::null(), PWSTR::null());
+                    a.Uri(&mut uri)?;
+                    a.InitiatingOrigin(&mut from)?;
+                    let mut clicked = windows::core::BOOL::default();
+                    a.IsUserInitiated(&mut clicked)?;
+                    outside::offer(&web, &take_pwstr(uri), &take_pwstr(from), clicked.as_bool());
                 }
                 Ok(())
             })),
@@ -1071,6 +1080,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         WM_COPYDATA => return site::receive(lp),
         site::PROMPT => site::prompts(),
         site::UPGRADE => site::upgrades(),
+        outside::ASK => outside::ask(),
         site::BLOCKED => {
             site::tell(if wp == 0 {
                 "ViewZero blocked a pop-up ad"

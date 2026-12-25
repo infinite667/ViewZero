@@ -143,6 +143,12 @@ The engine is Mozilla's Bergamot, the one in Firefox. It runs as WebAssembly in 
 - It shows how the page is encrypted, its certificate, its cookies and stored data, and 18 permissions that you can allow or block for the site.
 - It lists only what the web engine lets ViewZero enforce. USB, serial, virtual reality and similar access stay blocked everywhere.
 
+## Links to other apps
+
+- A link that opens another app, such as the Microsoft Store, brings up a question with the name of the app and the site that asks. Nothing opens without a yes, and ViewZero does not remember the answer.
+- Only the page in front can ask. If you refuse a question that came up without a click, that site needs a click to ask again.
+- Some kinds of links never reach another app, for example `file:`, `search-ms:` and `ms-msdt:`, because attacks on Windows have used them.
+
 ## Torrents
 
 - A click on a magnet link, or a finished `.torrent` download, opens a question. "Yes" downloads in ViewZero. "No" offers the app that Windows uses for torrents, if there is one. A page cannot raise the question without a click.
