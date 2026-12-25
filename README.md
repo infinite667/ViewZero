@@ -107,10 +107,10 @@ We tested ViewZero beside Chrome, Brave and Firefox on one Windows 11 PC on 25 D
 | Setup file | **6.7 MB** | 167.3 MB | 167.6 MB | 92.9 MB |
 | Space on the disk | **10.3 MB** | 518 MB | 551 MB | 362 MB |
 | Memory, home screen | **4 MB** | 301 MB | 365 MB | 701 MB |
-| Memory, Wikipedia article * | **255 MB** | 312 MB | 311 MB | 807 MB |
+| Memory, Wikipedia article | **266 MB** | 300 MB | 356 MB | 706 MB |
 | Memory, news site * | **358 MB** | 429 MB | 459 MB | 856 MB |
 
-ViewZero is this small because it uses Microsoft WebView2, the web engine that Windows 11 already has. WebView2 takes about 658 MB, which is not counted in "Space on the disk". Its memory is counted.
+ViewZero is this small because it uses Microsoft WebView2, the web engine that Windows 11 already has. WebView2 takes about 658 MB, which is not counted in "Space on the disk". Its memory is counted as soon as it runs. On the home screen it has not started yet, because ViewZero starts it when you open the first website.
 
 ✓ means built in, without an extension. ✗ means not built in.
 
