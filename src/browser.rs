@@ -85,9 +85,8 @@ pub fn resolve(input: &str) -> Option<String> {
             )
         )
         || s.contains("://") && !s.contains(char::is_whitespace)
+        || !first.contains(char::is_whitespace) && !operator && first.contains('@')
     {
-        return None;
-    } else if !first.contains(char::is_whitespace) && !operator && first.contains('@') {
         return None;
     } else if !operator
         && !first.contains(char::is_whitespace)

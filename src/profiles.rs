@@ -266,6 +266,25 @@ pub fn another() -> bool {
 pub fn for_links() -> Option<HWND> {
     unsafe { each(|_, m| m != 0 && m & (PRIVATE | GUEST) == 0) }
 }
+// The normal place of the ViewZero window that was used last, unless that one is maximized. None
+// also stands for no window at all.
+pub fn smaller() -> Option<RECT> {
+    unsafe {
+        let win = each(|w, m| m != 0 && IsWindowVisible(w) != 0)?;
+        let mut p = WINDOWPLACEMENT { length: std::mem::size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        if GetWindowPlacement(win, &mut p) == 0 {
+            return None;
+        }
+        // A minimized window remembers what it was before.
+        let large = match p.showCmd as i32 {
+            SW_SHOWMINIMIZED => p.flags & WPF_RESTORETOMAXIMIZED != 0,
+            cmd => cmd == SW_SHOWMAXIMIZED,
+        };
+        // In full screen a window has no title bar.
+        let full = GetWindowLongPtrW(win, GWL_STYLE) as u32 & WS_CAPTION != WS_CAPTION;
+        (!large && !full).then_some(p.rcNormalPosition)
+    }
+}
 
 // ---- Start
 fn argument(name: &str) -> Option<String> {

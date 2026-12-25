@@ -28,12 +28,16 @@ thread_local! {
     static SEARCH: Cell<HWND> = const { Cell::new(null_mut()) };
     static EDIT: Cell<HWND> = const { Cell::new(null_mut()) };
     static SCREEN: RefCell<Screen> = RefCell::default();
+    // Someone moves the window or one of its edges.
+    static DRAGGING: Cell<bool> = const { Cell::new(false) };
     static STARTING: Cell<bool> = const {Cell::new(false)};
     static ENV: RefCell<Option<ICoreWebView2Environment>> = const { RefCell::new(None) };
     static PENDING: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     static POSTED: RefCell<Vec<Event>> = const { RefCell::new(Vec::new()) };
     static SCALE: Cell<i32> = const { Cell::new(96) };
 }
+// How many frames the web engine gets before the window grows.
+const EARLY: usize = 3;
 fn hwnd() -> HWND {
     HWND_MAIN.get()
 }
@@ -580,15 +584,19 @@ fn dimensions() -> (i32, i32) {
     unsafe {
         GetClientRect(hwnd(), &mut r);
     }
-    (
-        (r.right * 96 + 95) / SCALE.get(),
-        (r.bottom * 96 + 95) / SCALE.get(),
-    )
+    units(r.right, r.bottom)
+}
+fn units(wide: i32, high: i32) -> (i32, i32) {
+    ((wide * 96 + 95) / SCALE.get(), (high * 96 + 95) / SCALE.get())
 }
 fn bounds(c: &ICoreWebView2Controller) {
+    let mut r = RECT::default();
+    unsafe { GetClientRect(hwnd(), &mut r) };
+    bounds_in(c, r.right, r.bottom);
+}
+fn bounds_in(c: &ICoreWebView2Controller, right: i32, bottom: i32) {
+    let r = RECT { left: 0, top: 0, right, bottom };
     unsafe {
-        let mut r = RECT::default();
-        GetClientRect(hwnd(), &mut r);
         record::PAGE_TOP.store(
             if site::full() { 0 } else { px(bar()) },
             std::sync::atomic::Ordering::Relaxed,
@@ -880,8 +888,9 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         // The sides and the bottom keep the unseen edge that Windows draws around every window. The
         // web page cannot cover it, so the window can be resized there. The top is all ViewZero.
         WM_NCCALCSIZE if wp != 0 => {
+            let all = &mut *(lp as *mut [RECT; 3]);
             if !site::full() {
-                let r = &mut *(lp as *mut RECT);
+                let r = &mut all[0];
                 let edge = edge(win);
                 r.left += edge;
                 r.right -= edge;
@@ -890,6 +899,42 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                     r.top += edge;
                 }
             }
+            let size = |r: &RECT| (r.right - r.left, r.bottom - r.top);
+            if !hwnd().is_null() && IsIconic(win) == 0 && size(&all[0]) != size(&all[2]) {
+                let (w, h) = size(&all[0]);
+                let (old_w, old_h) = size(&all[2]);
+                if (w > old_w || h > old_h) && !DRAGGING.get() {
+                    // The web engine needs a few frames for a larger page. It gets them while the
+                    // old window still shows, so the new one does not open with an empty part.
+                    let page = SCREEN.with(|s| {
+                        s.try_borrow().ok().and_then(|s| s.err.is_none().then(|| s.controller.clone()).flatten())
+                    });
+                    if let Some(c) = page {
+                        bounds_in(&c, w, h);
+                        for _ in 0..EARLY {
+                            windows_sys::Win32::Graphics::Dwm::DwmFlush();
+                        }
+                    }
+                }
+                darkus::prepare(w, h);
+                // Windows would copy the old picture into the corner of the new window.
+                let none = RECT { left: all[0].left, top: all[0].top, right: all[0].left + 1, bottom: all[0].top + 1 };
+                (all[1], all[2]) = (none, none);
+                return WVR_VALIDRECTS as isize;
+            }
+        }
+        // Before WM_SIZE, which Windows sends from here.
+        WM_WINDOWPOSCHANGED if !hwnd().is_null() => {
+            darkus::show();
+            return DefWindowProcW(win, msg, wp, lp);
+        }
+        WM_ENTERSIZEMOVE => {
+            DRAGGING.set(true);
+            darkus::dragging(true);
+        }
+        WM_EXITSIZEMOVE => {
+            DRAGGING.set(false);
+            darkus::dragging(false);
         }
         WM_NCHITTEST if site::full() => return HTCLIENT as isize,
         WM_NCHITTEST if !hwnd().is_null() => {
@@ -933,6 +978,9 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             if wp != SIZE_MINIMIZED as usize {
                 panel::follow();
                 layout();
+                for w in [EDIT.get(), SEARCH.get()] {
+                    RedrawWindow(w, null(), null_mut(), RDW_INVALIDATE | RDW_UPDATENOW);
+                }
             }
         }
         // The scaling changed in Windows, or the window went to a screen with another one. The web
@@ -1184,6 +1232,19 @@ unsafe fn fonts() {
         DeleteObject(f);
     }
 }
+// The same size as another window, a little lower and to the right. At the end of the screen it
+// starts again in the corner.
+fn next_to(r: RECT, area: RECT, step: i32) -> RECT {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let (mut x, mut y) = (r.left + step, r.top + step);
+    if x + w > area.right {
+        x = area.left;
+    }
+    if y + h > area.bottom {
+        y = area.top;
+    }
+    RECT { left: x, top: y, right: x + w, bottom: y + h }
+}
 pub fn run() {
     unsafe {
         // Libraries of Windows come from Windows only, never from the folder of the program.
@@ -1244,11 +1305,32 @@ pub fn run() {
         if win.is_null() {
             return;
         }
+        // The first window is maximized. Another one follows the window that is open.
+        let beside = profiles::smaller();
+        if let Some(r) = beside {
+            let mut m = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut m);
+            // Counted from the free part of the main screen, as this kind of position is.
+            let area = m.rcWork;
+            let (x, y) = (area.right - area.left, area.bottom - area.top);
+            let own = RECT { left: m.rcMonitor.left, top: m.rcMonitor.top, right: m.rcMonitor.left + x, bottom: m.rcMonitor.top + y };
+            let p = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                showCmd: SW_HIDE as u32,
+                rcNormalPosition: next_to(r, own, 32 * GetDpiForWindow(win) as i32 / 96),
+                ..Default::default()
+            };
+            // Twice, because a screen with another scaling changes the size the first time.
+            SetWindowPlacement(win, &p);
+            SetWindowPlacement(win, &p);
+        }
         HWND_MAIN.set(win);
         // The window can open on a screen with another scaling than the main one.
         SCALE.set(GetDpiForWindow(win) as i32);
         let edge = edge(win);
-        SetWindowPos(win, null_mut(), 0, 0, px(1140) + 2 * edge, px(760) + edge, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        if beside.is_none() {
+            SetWindowPos(win, null_mut(), 0, 0, px(1140) + 2 * edge, px(760) + edge, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         profiles::mark(win);
         safe::begin();
         SetWindowPos(
@@ -1298,7 +1380,7 @@ pub fn run() {
         SetTimer(win, 2, 5000, None);
         clear::begin();
         dispatch(Event::Start);
-        ShowWindow(win, SW_SHOW);
+        ShowWindow(win, if beside.is_some() { SW_SHOW } else { SW_MAXIMIZE });
         if SCREEN.with_borrow(|s| s.home) {
             SetFocus(SEARCH.get());
         }
@@ -1350,6 +1432,18 @@ pub fn run() {
 #[cfg(test)]
 mod border_tests {
     use super::*;
+    #[test]
+    fn another_window_has_the_same_size() {
+        let area = RECT { left: 0, top: 0, right: 1920, bottom: 1032 };
+        let at = |l, t, w, h| {
+            let r = next_to(RECT { left: l, top: t, right: l + w, bottom: t + h }, area, 32);
+            (r.left, r.top, r.right - r.left, r.bottom - r.top)
+        };
+        assert_eq!(at(100, 80, 1140, 760), (132, 112, 1140, 760));
+        // No room below, and then none at the side either.
+        assert_eq!(at(100, 260, 1140, 760), (132, 0, 1140, 760));
+        assert_eq!(at(770, 260, 1140, 760), (0, 0, 1140, 760));
+    }
     #[test]
     fn every_side_resizes() {
         let at = |x, y| border(x, y, 1000, 700, 5, 14);

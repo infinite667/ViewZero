@@ -28,7 +28,7 @@ pub unsafe fn renew() {
 }
 // What every page gets before its own code runs.
 fn early() -> String {
-    let list = EXEMPT.with_borrow(|l| serde_json::to_string(l)).unwrap_or_else(|_| "[]".into());
+    let list = EXEMPT.with_borrow(serde_json::to_string).unwrap_or_else(|_| "[]".into());
     include_str!("start.js")
         .replace("SECRET", &SECRET.with(Clone::clone))
         .replace("FINGERS", if store::pref("fingers") { "true" } else { "false" })

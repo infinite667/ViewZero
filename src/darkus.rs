@@ -403,21 +403,26 @@ impl Drop for Wallpaper {
         }
     }
 }
+thread_local! {
+    // While someone drags an edge: true, and the photo in its own size once it is needed.
+    static DRAG: Cell<(bool, HBITMAP)> = const { Cell::new((false, null_mut())) };
+    // The picture of the window for the size in pixels that comes next.
+    static READY: Cell<(HBITMAP, i32, i32)> = const { Cell::new((null_mut(), 0, 0)) };
+}
 impl Wallpaper {
-    unsafe fn draw(slot: &mut Option<Self>, dc: HDC, w: i32, h: i32) {
-        let left = px(strip::side());
-        let (w, h) = (px(w) - left, px(h - bar()));
-        if w <= 0 || h <= 0 {
+    // Makes the photo in the size of the page, unless it is there already.
+    unsafe fn fit(slot: &mut Option<Self>, dc: HDC, w: i32, h: i32) {
+        static PHOTO: &[u8] = include_bytes!("../assets/dusk.jpg");
+        if slot.as_ref().is_some_and(|s| s.1 == w && s.2 == h) {
             return;
         }
-        let refresh = slot.as_ref().is_none_or(|s| s.1 != w || s.2 != h);
-        if refresh {
-            *slot = Some(Self(CreateCompatibleBitmap(dc, w, h), w, h));
-        }
+        let made = Self(CreateCompatibleBitmap(dc, w, h), w, h);
         let tmp = CreateCompatibleDC(dc);
-        let old = SelectObject(tmp, slot.as_ref().unwrap().0);
-        if refresh {
-            static PHOTO: &[u8] = include_bytes!("../assets/dusk.jpg");
+        let old = SelectObject(tmp, made.0);
+        let (cw, ch) = (w.max(h * 1672 / 941), h.max(w * 941 / 1672));
+        let (x, y) = ((w - cw) / 2, (h - ch) / 2);
+        let (dragging, mut raw) = DRAG.get();
+        if raw.is_null() {
             let g = Canvas::new(tmp);
             gp::GdipGraphicsClear(g.g, 0xff100e20);
             let stream = SHCreateMemStream(PHOTO.as_ptr(), PHOTO.len() as u32);
@@ -425,16 +430,115 @@ impl Wallpaper {
                 let stream = IStream::from_raw(stream);
                 let mut photo = null_mut();
                 if gp::GdipLoadImageFromStream(stream.as_raw(), &mut photo) == 0 {
-                    let cw = w.max(h * 1672 / 941);
-                    let ch = h.max(w * 941 / 1672);
-                    gp::GdipDrawImageRectI(g.g, photo, (w - cw) / 2, (h - ch) / 2, cw, ch);
+                    if dragging {
+                        gp::GdipCreateHBITMAPFromBitmap(photo.cast(), &mut raw, 0xff100e20);
+                        DRAG.set((true, raw));
+                    } else {
+                        // Three times as fast as the normal mode, which also looks worse.
+                        gp::GdipSetInterpolationMode(g.g, gp::InterpolationModeHighQualityBilinear);
+                        // This mode blends the outermost pixels with nothing, so they go outside.
+                        gp::GdipDrawImageRectI(g.g, photo, x - 2, y - 2, cw + 4, ch + 4);
+                    }
                     gp::GdipDisposeImage(photo);
                 }
             }
         }
+        if !raw.is_null() {
+            // A rough picture in 2 ms, so the window keeps up with the mouse.
+            let from = CreateCompatibleDC(dc);
+            let was = SelectObject(from, raw);
+            SetStretchBltMode(tmp, COLORONCOLOR);
+            StretchBlt(tmp, x, y, cw, ch, from, 0, 0, 1672, 941, SRCCOPY);
+            SelectObject(from, was);
+            DeleteDC(from);
+        }
+        SelectObject(tmp, old);
+        DeleteDC(tmp);
+        *slot = Some(made);
+    }
+    unsafe fn draw(slot: &mut Option<Self>, dc: HDC, w: i32, h: i32) {
+        let left = px(strip::side());
+        let (w, h) = (px(w) - left, px(h - bar()));
+        if w <= 0 || h <= 0 {
+            return;
+        }
+        Self::fit(slot, dc, w, h);
+        let tmp = CreateCompatibleDC(dc);
+        let old = SelectObject(tmp, slot.as_ref().unwrap().0);
         BitBlt(dc, left, px(bar()), w, h, tmp, 0, 0, SRCCOPY);
         SelectObject(tmp, old);
         DeleteDC(tmp);
+    }
+}
+// Draws the window for the size in pixels that it is about to get. The old picture stays on the
+// screen until then, so nobody sees a half-drawn window.
+pub unsafe fn prepare(wide: i32, high: i32) {
+    let (w, h) = units(wide, high);
+    forget();
+    // In full screen the page covers everything.
+    if w <= 0 || h <= bar() || site::full() || SCREEN.with(|s| s.try_borrow_mut().is_err()) {
+        return;
+    }
+    let height = height(h);
+    SCREEN.with(|s| {
+        let Ok(mut s) = s.try_borrow_mut() else { return };
+        let dc = GetDC(null_mut());
+        let mem = CreateCompatibleDC(dc);
+        let bitmap = CreateCompatibleBitmap(dc, px(w), px(height));
+        let old = SelectObject(mem, bitmap);
+        s.paint(mem, w, height);
+        SelectObject(mem, old);
+        DeleteDC(mem);
+        ReleaseDC(null_mut(), dc);
+        READY.set((bitmap, wide, high));
+    });
+}
+unsafe fn forget() {
+    let (bitmap, ..) = READY.replace((null_mut(), 0, 0));
+    if !bitmap.is_null() {
+        DeleteObject(bitmap);
+    }
+}
+// Shows what `prepare` drew. This comes first after the window has its new size.
+pub unsafe fn show() {
+    let (bitmap, wide, high) = READY.get();
+    let mut r = RECT::default();
+    GetClientRect(hwnd(), &mut r);
+    if !bitmap.is_null() && (r.right, r.bottom) == (wide, high) {
+        // Without clipping, because the text fields and the page are not in their new places yet.
+        let dc = GetDCEx(hwnd(), null_mut(), DCX_CACHE);
+        let tmp = CreateCompatibleDC(dc);
+        let old = SelectObject(tmp, bitmap);
+        let mut size = BITMAP::default();
+        GetObjectW(bitmap, std::mem::size_of::<BITMAP>() as i32, (&mut size as *mut BITMAP).cast());
+        BitBlt(dc, 0, 0, size.bmWidth, size.bmHeight, tmp, 0, 0, SRCCOPY);
+        SelectObject(tmp, old);
+        DeleteDC(tmp);
+        // The page itself lies above this. It shows until the web engine has drawn the new part.
+        r.top = size.bmHeight;
+        SetDCBrushColor(dc, rgb(BG));
+        FillRect(dc, &r, GetStockObject(DC_BRUSH));
+        ReleaseDC(hwnd(), dc);
+    }
+    forget();
+}
+// How much of the window ViewZero draws itself. The page covers the rest.
+fn height(h: i32) -> i32 {
+    if strip::side() > 0 {
+        h
+    } else if SCREEN.with_borrow(|s| s.controller.is_some() && s.err.is_none()) {
+        bar() + if dock::width() > 0 { dock::HEAD } else { 0 }
+    } else {
+        h
+    }
+}
+pub fn dragging(on: bool) {
+    let (_, raw) = DRAG.replace((on, null_mut()));
+    if !raw.is_null() {
+        unsafe { DeleteObject(raw) };
+        // The rough picture makes way for the good one.
+        SCREEN.with_borrow_mut(|s| s.wallpaper = None);
+        redraw();
     }
 }
 
@@ -866,13 +970,7 @@ pub unsafe fn paint() {
     let mut ps = PAINTSTRUCT::default();
     let dc = BeginPaint(hwnd(), &mut ps);
     let (w, h) = dimensions();
-    let height = if strip::side() > 0 {
-        h
-    } else if SCREEN.with_borrow(|s| s.controller.is_some() && s.err.is_none()) {
-        bar() + if dock::width() > 0 { dock::HEAD } else { 0 }
-    } else {
-        h
-    };
+    let height = height(h);
     if w > 0 && height > 0 {
         let mem = CreateCompatibleDC(dc);
         let bitmap = CreateCompatibleBitmap(dc, px(w), px(height));
@@ -882,10 +980,15 @@ pub unsafe fn paint() {
         SelectObject(mem, prev);
         DeleteObject(bitmap);
         DeleteDC(mem);
-        // Behind the developer tools, down to the bottom.
+        // Behind the page, until the web engine has drawn it in the new size.
         let side = dock::width();
-        if side > 0 && height < h {
-            Canvas::new(dc).panel(rect(w - side, height, side, h - height), 0, PANEL);
+        if height < h {
+            let g = Canvas::new(dc);
+            g.panel(rect(0, height, w - side, h - height), 0, BG);
+            // Behind the developer tools, down to the bottom.
+            if side > 0 {
+                g.panel(rect(w - side, height, side, h - height), 0, PANEL);
+            }
         }
     }
     EndPaint(hwnd(), &ps);
