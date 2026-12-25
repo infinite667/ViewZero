@@ -4,8 +4,9 @@ ViewZero shows this list after an update. Put the newest version first. Write ev
 
 ## 0.5.3
 
-- Maximizing: The window now changes its size in one step. The old picture used to stay in the corner for a moment, with black around it. Dragging an edge is smoother too.
-- Starting: ViewZero now opens maximized. While a smaller ViewZero window is open, the next window gets the same size as that one.
+- Bug fix, maximizing: The old picture stayed in the corner for a moment, with black around it, when you maximized the window or made it smaller again. The window now changes in one step, and dragging an edge is smoother.
+- Bug fix, starting: ViewZero now opens maximized. While a smaller ViewZero window is open, the next window gets the same size as that one.
+- Clean-up: Code and a file that nothing used are gone.
 
 ## 0.5.2
 
