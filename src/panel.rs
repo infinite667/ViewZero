@@ -117,6 +117,7 @@ enum Click {
     Zoom(i32),
     Theme(usize),
     Toggle(&'static str),
+    Engine,
     Update,
     CheckApp,
     Install,
@@ -877,6 +878,15 @@ fn click(c: Click) {
             store::set_theme(n);
             THEME.set(n);
             redraw();
+        }
+        Click::Engine => {
+            next_engine();
+            SCREEN.with_borrow_mut(|s| s.options());
+            redraw();
+            unsafe {
+                InvalidateRect(EDIT.get(), null(), 1);
+                InvalidateRect(SEARCH.get(), null(), 1);
+            }
         }
         Click::Toggle(key) => {
             store::flip(key);
@@ -2452,6 +2462,27 @@ impl Draw<'_> {
         }
         self.y += 64;
     }
+    // An open tab: its icon, its name and the group it is in.
+    unsafe fn tab(&mut self, tab: &strip::Item, group: &str, active: bool, action: Click) {
+        let (x, y, w) = (self.x, self.y, self.w);
+        if y < self.h && y >= -63 {
+            self.g.panel(rect(x, y, w, 57), 12, CARD);
+            self.g.panel(rect(x + 12, y + 11, 35, 35), 10, 0x353043);
+            tab.icon(&self.g, x + 20, y + 19);
+            let used = if group.is_empty() { 0 } else { 130 };
+            text(self.dc, rect(x + 60, y, w - 199 - used, 56), &tab.name, 14, 600, WHITE, false);
+            if used > 0 {
+                text(self.dc, rect(x + w - 257, y, 118, 56), group, 13, 400, MUTED, false);
+            }
+            self.button(
+                rect(x + w - 125, y + 12, 111, 33),
+                if active { "Current" } else { "Switch" },
+                action,
+                active,
+            );
+        }
+        self.y += 64;
+    }
     unsafe fn toggle(&mut self, key: &'static str, title: &str, description: &str) {
         let enabled = store::pref(key);
         self.option(
@@ -2733,12 +2764,11 @@ impl Draw<'_> {
             Passwords => self.passwords(),
             Profiles => self.people(),
             Privacy => {
-                let duck = store::pref("duck");
                 self.option(
                     "Search engine",
-                    "Switch between Google and DuckDuckGo.",
-                    if duck { "DuckDuckGo" } else { "Google" },
-                    Click::Toggle("duck"),
+                    "Google, DuckDuckGo or Brave Search. A click changes it.",
+                    engine().name,
+                    Click::Engine,
                     true,
                 );
                 self.toggle(
@@ -2810,16 +2840,7 @@ impl Draw<'_> {
                 for (i, tab) in tabs.iter().enumerate() {
                     let active = SCREEN.with_borrow(|s| s.at == i);
                     let group = chips.iter().find(|c| c.group.id == tab.group && !c.group.name.is_empty());
-                    self.option(
-                        &tab.name,
-                        &match group {
-                            Some(c) => format!("Tab {}   ·   {}", i + 1, c.group.name),
-                            None => format!("Tab {}", i + 1),
-                        },
-                        if active { "Current" } else { "Switch" },
-                        Click::Cmd(Select(i)),
-                        active,
-                    );
+                    self.tab(tab, group.map_or("", |c| &c.group.name), active, Click::Cmd(Select(i)));
                 }
             }
             Keys => {

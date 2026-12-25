@@ -123,7 +123,7 @@ fn decide((web, url, from, clicked): (ICoreWebView2, String, String, bool)) {
     }
     let host = site.split_once("://").map_or("This page", |s| s.1);
     let app = name(&scheme);
-    if !actions::ask(
+    if !question::site(
         &format!("Open {app}?\n\n{host} wants to open a link in this app. Only agree if you expected this."),
         "Open",
         "Cancel",

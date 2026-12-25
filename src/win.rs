@@ -114,12 +114,41 @@ pub fn utility(key: u32) {
         PostMessageW(hwnd(), WM_APP + 5, key as usize, 0);
     }
 }
-pub fn provider() -> &'static str {
-    if store::pref("duck") {
-        "https://duckduckgo.com/"
+pub struct Engine {
+    pub name: &'static str,
+    // Where a search goes.
+    pub page: &'static str,
+    // Where suggestions come from. The words follow as "q=".
+    pub host: &'static str,
+    pub words: &'static str,
+}
+// The first one is used without a choice.
+const ENGINES: [Engine; 3] = [
+    Engine { name: "Google", page: "https://www.google.com/search", host: "www.google.com", words: "/complete/search?client=firefox&ie=utf-8&oe=utf-8&" },
+    Engine { name: "DuckDuckGo", page: "https://duckduckgo.com/", host: "duckduckgo.com", words: "/ac/?type=list&" },
+    Engine { name: "Brave", page: "https://search.brave.com/search", host: "search.brave.com", words: "/api/suggest?" },
+];
+fn chosen() -> usize {
+    if store::pref("brave") {
+        2
     } else {
-        "https://www.google.com/search"
+        store::pref("duck") as usize
     }
+}
+pub fn engine() -> &'static Engine {
+    &ENGINES[chosen()]
+}
+// Changes to the one after it, and from the last to the first.
+pub fn next_engine() {
+    let next = (chosen() + 1) % ENGINES.len();
+    for (i, key) in [(1, "duck"), (2, "brave")] {
+        if store::pref(key) != (i == next) {
+            store::flip(key);
+        }
+    }
+}
+pub fn provider() -> &'static str {
+    engine().page
 }
 use protection::Shield;
 use std::{rc::Rc, time::Instant};
@@ -558,7 +587,8 @@ struct Screen {
     clock: bool,
     photo: bool,
     shortcuts: bool,
-    duck: bool,
+    // The search engine.
+    engine: &'static str,
     shield: Option<Rc<Shield>>,
     strip: strip::Strip,
     // The page in front, by the number of its tab.
@@ -581,7 +611,7 @@ impl Screen {
         self.clock = store::pref("clock");
         self.photo = store::pref("wallpaper");
         self.shortcuts = store::pref("shortcuts");
-        self.duck = store::pref("duck");
+        self.engine = engine().name;
         strip::settle();
         if !self.photo {
             self.wallpaper = None;
@@ -840,16 +870,11 @@ unsafe extern "system" fn edit_proc(
         GetClientRect(win, &mut r);
         SetBkMode(dc, TRANSPARENT as i32);
         let main = win == SEARCH.get();
+        let hint = format!("Search {} or {}", engine().name, if main { "type a URL" } else { "enter an address" });
         text(
             dc,
             r,
-            if SCREEN.with_borrow(|s| s.duck) {
-                "Search DuckDuckGo or enter an address"
-            } else if main {
-                "Search Google or type a URL"
-            } else {
-                "Search Google or enter an address"
-            },
+            &hint,
             if main { 16 } else { 14 },
             400,
             0xa39eaf,
@@ -1442,6 +1467,14 @@ pub fn run() {
 #[cfg(test)]
 mod border_tests {
     use super::*;
+    #[test]
+    fn searches_go_to_the_chosen_engine() {
+        assert_eq!(ENGINES[0].name, "Google");
+        for e in ENGINES {
+            assert!(allowed(e.page) && allowed(&format!("https://{}{}q=a", e.host, e.words)), "{}", e.name);
+            assert!(e.words.ends_with(['?', '&']));
+        }
+    }
     #[test]
     fn another_window_has_the_same_size() {
         let area = RECT { left: 0, top: 0, right: 1920, bottom: 1032 };

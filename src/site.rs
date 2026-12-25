@@ -88,7 +88,7 @@ pub unsafe fn prompts() {
                 return false;
             }
             let Some((key, what)) = permit::question(kind) else { return false };
-            let yes = actions::ask(&format!(
+            let yes = question::site(&format!(
                 "Allow {} to {what}?\n\nViewZero remembers your answer. You can change it with the button at the left of the address.",
                 p.origin
             ), "Allow", "Block", actions::Kind::Careful);
@@ -319,18 +319,20 @@ pub fn sync_full() {
     layout();
 }
 // A page that fills the screen could imitate the browser, so say how to leave.
+// Clicks go through it.
 unsafe fn notice(screen: RECT, message: &str) {
     end_notice();
-    let (w, h) = (px(320), px(42));
+    let edge = px(question::EDGE);
+    let (w, h) = question::notice_size(message, screen.right - screen.left - px(24));
     let win = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        windows::core::w!("STATIC").0,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
+        question::NOTICE.0,
         wide(message).as_ptr(),
-        WS_POPUP | 0x201,
-        screen.left + (screen.right - screen.left - w) / 2,
-        screen.top + px(28),
-        w,
-        h,
+        WS_POPUP,
+        screen.left + (screen.right - screen.left - w) / 2 - edge,
+        screen.top + px(20) - edge,
+        w + 2 * edge,
+        h + 2 * edge,
         hwnd(),
         null_mut(),
         GetModuleHandleW(null()),
@@ -339,14 +341,7 @@ unsafe fn notice(screen: RECT, message: &str) {
     if win.is_null() {
         return;
     }
-    SendMessageW(
-        win,
-        WM_SETFONT,
-        GetStockObject(DEFAULT_GUI_FONT) as usize,
-        1,
-    );
-    let corner = 2u32;
-    DwmSetWindowAttribute(win, 33, (&corner as *const u32).cast(), 4);
+    question::notice(win, message);
     ShowWindow(win, SW_SHOWNOACTIVATE);
     NOTICE.set(win);
     SetTimer(hwnd(), NOTICE_TIMER, 3500, None);
