@@ -406,6 +406,10 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
                 torrent::offer(&url);
                 return a.SetHandled(true);
             }
+            if user.as_bool() && outside::link(&url) {
+                outside::offer(&web, &url, &shield.address(), true);
+                return a.SetHandled(true);
+            }
             let choice = permit::site(&shield.address())
                 .map_or(permit::Choice::Default, |s| permit::choice(&s, "popups"));
             let free = choice == permit::Choice::Allow;

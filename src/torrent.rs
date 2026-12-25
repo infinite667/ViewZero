@@ -9,9 +9,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::Mutex,
 };
-use windows_sys::Win32::UI::Shell::{
-    AssocQueryStringW, FOLDERID_Downloads, SHGetKnownFolderPath, ShellExecuteW,
-};
+use windows_sys::Win32::UI::Shell::{FOLDERID_Downloads, SHGetKnownFolderPath, ShellExecuteW};
 pub const CHANGED: u32 = WM_APP + 14;
 const HELPER: &str = "ViewZero-Torrent.exe";
 const LONGEST: usize = 8000;
@@ -152,14 +150,7 @@ pub fn hand_on() {
     }
 }
 fn other_app(kind: &str) -> Option<String> {
-    let ask = |what: i32| unsafe {
-        let mut buf = [0u16; 520];
-        let mut n = buf.len() as u32;
-        // 0x40: do not fall back to the "unknown file type" entry.
-        let code = AssocQueryStringW(0x40, what, wide(kind).as_ptr(), null(), buf.as_mut_ptr(), &mut n);
-        (code == 0 && n > 1).then(|| String::from_utf16_lossy(&buf[..n as usize - 1]))
-    };
-    // 2: the program. 4: its friendly name.
+    let ask = |what| outside::known(kind, what);
     let program = ask(2)?;
     if program.to_ascii_lowercase().ends_with("openwith.exe") {
         return None;

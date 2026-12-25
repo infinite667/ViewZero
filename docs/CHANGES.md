@@ -2,6 +2,10 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.4
+
+- Bug fix, links to other apps: A button that opens another app, such as the Microsoft Store or Claude, did nothing. ViewZero now asks if you want to open the app.
+
 ## 0.5.3
 
 - Bug fix, maximizing: The old picture stayed in the corner for a moment, with black around it, when you maximized the window or made it smaller again. The window now changes in one step, and dragging an edge is smoother.
