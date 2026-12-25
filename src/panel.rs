@@ -117,6 +117,7 @@ enum Click {
     Zoom(i32),
     Theme(usize),
     Toggle(&'static str),
+    Engine,
     Update,
     CheckApp,
     Install,
@@ -877,6 +878,15 @@ fn click(c: Click) {
             store::set_theme(n);
             THEME.set(n);
             redraw();
+        }
+        Click::Engine => {
+            next_engine();
+            SCREEN.with_borrow_mut(|s| s.options());
+            redraw();
+            unsafe {
+                InvalidateRect(EDIT.get(), null(), 1);
+                InvalidateRect(SEARCH.get(), null(), 1);
+            }
         }
         Click::Toggle(key) => {
             store::flip(key);
@@ -2733,12 +2743,11 @@ impl Draw<'_> {
             Passwords => self.passwords(),
             Profiles => self.people(),
             Privacy => {
-                let duck = store::pref("duck");
                 self.option(
                     "Search engine",
-                    "Switch between Google and DuckDuckGo.",
-                    if duck { "DuckDuckGo" } else { "Google" },
-                    Click::Toggle("duck"),
+                    "Google, DuckDuckGo or Brave Search. A click changes it.",
+                    engine().name,
+                    Click::Engine,
                     true,
                 );
                 self.toggle(

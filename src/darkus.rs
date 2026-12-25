@@ -840,7 +840,7 @@ impl Screen {
                 },
             );
             g.panel(rect(mid - 267, y - 27, 534, 54), 16, FIELD);
-            if !self.duck {
+            if self.engine == "Google" {
                 g.google(mid - 238, y);
             } else {
                 g.glyph(rect(mid - 250, y - 14, 29, 29), 0xe721, 19, accent());

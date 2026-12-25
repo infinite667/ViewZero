@@ -125,13 +125,6 @@ fn search(q: &str) -> String {
     u.query_pairs_mut().append_pair("q", q);
     u.into()
 }
-fn engine() -> &'static str {
-    if store::pref("duck") {
-        "DuckDuckGo"
-    } else {
-        "Google"
-    }
-}
 fn build(typed: &str, online: &[String], grew: bool) -> (Vec<Row>, Option<String>) {
     let mut all = store::matching(plain(typed));
     for (title, url) in crate::browser::LINKS {
@@ -164,7 +157,7 @@ fn build(typed: &str, online: &[String], grew: bool) -> (Vec<Row>, Option<String
         _ => rows.push(Row {
             kind: Kind::Search,
             label: typed.into(),
-            detail: format!("{} Search", engine()),
+            detail: format!("{} Search", engine().name),
             url: search(typed),
             typed: typed.into(),
             id: 0,
@@ -242,13 +235,9 @@ pub fn ask() {
     if LIST.with_borrow(|l| l.win.is_null() || l.online.0 == typed) || !wanted(&typed) || BUSY.replace(true) {
         return;
     }
-    let (host, path) = if store::pref("duck") {
-        ("duckduckgo.com", "/ac/?type=list")
-    } else {
-        ("www.google.com", "/complete/search?client=firefox&ie=utf-8&oe=utf-8")
-    };
+    let (host, path) = (engine().host, engine().words);
     let mut query = url::form_urlencoded::Serializer::new(String::new());
-    let route = format!("{path}&{}", query.append_pair("q", &typed).finish());
+    let route = format!("{path}{}", query.append_pair("q", &typed).finish());
     let window = hwnd() as usize;
     std::thread::spawn(move || {
         let data = unsafe { lists::download(host, 443, &route, false, 65536, &|_| {}) };
