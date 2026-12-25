@@ -64,11 +64,100 @@ pub struct Shield {
     // When the person last came to this page.
     pub shown_at: Cell<Option<Instant>>,
     // The page that opened this tab, while the tab may still turn out to be an advert.
-    opener: RefCell<Option<(String, Instant)>>,
+    opener: RefCell<Option<(String, Option<String>, Instant)>>,
+    // The world inside the page that reports clicks, or 0, and the last click: when, and if it was on anything.
+    clicks: Cell<i64>,
+    clicked: Cell<Option<(Instant, bool)>>,
+    // The frames of the page, each with its number.
+    inner: RefCell<Vec<(u32, ICoreWebView2Frame)>>,
 }
 impl Shield {
-    pub fn opened_by(&self, page: &str) {
-        *self.opener.borrow_mut() = Some((page.into(), Instant::now()));
+    // `embed` is set for an empty tab from a doubtful click. Its first address decides what it is.
+    pub fn opened_by(&self, page: &str, embed: Option<String>) {
+        *self.opener.borrow_mut() = Some((page.into(), embed, Instant::now()));
+    }
+    pub unsafe fn frames(self: &Rc<Self>, web: &ICoreWebView2) -> WinResult<()> {
+        let state = Rc::downgrade(self);
+        let mut token = 0;
+        web.cast::<ICoreWebView2_4>()?.add_FrameCreated(
+            &FrameCreatedEventHandler::create(Box::new(move |_, a| state.upgrade().map_or(Ok(()), |s| s.frame(a)))),
+            &mut token,
+        )
+    }
+    unsafe fn frame(self: Rc<Self>, args: Option<ICoreWebView2FrameCreatedEventArgs>) -> WinResult<()> {
+        let Some(args) = args else { return Ok(()) };
+        let frame = args.Frame()?;
+        let (mut id, mut token) = (0, 0);
+        frame.cast::<ICoreWebView2Frame5>()?.FrameId(&mut id)?;
+        self.inner.borrow_mut().push((id, frame.clone()));
+        let state = Rc::downgrade(&self);
+        frame.add_Destroyed(
+            &FrameDestroyedEventHandler::create(Box::new(move |_, _| {
+                if let Some(s) = state.upgrade() {
+                    // The frame is let go only after the list is free again.
+                    let at = s.inner.borrow().iter().position(|f| f.0 == id);
+                    let _gone = at.map(|i| s.inner.borrow_mut().swap_remove(i));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        // Frames inside this one. An older web engine does not report them.
+        if let Ok(more) = frame.cast::<ICoreWebView2Frame7>() {
+            let state = Rc::downgrade(&self);
+            more.add_FrameCreated(
+                &FrameChildFrameCreatedEventHandler::create(Box::new(move |_, a| state.upgrade().map_or(Ok(()), |s| s.frame(a)))),
+                &mut token,
+            )?;
+        }
+        Ok(())
+    }
+    // No click of the person on this page explains a new tab. False when that is unknown.
+    pub fn borrowed(&self) -> bool {
+        let mine = self.clicked.get().is_some_and(|(at, useful)| useful && at.elapsed().as_secs() < 6);
+        self.clicks.get() != 0 && !mine
+    }
+    fn follow_clicks(self: Rc<Self>, w: ICoreWebView2, context: i64) {
+        let p = json!({ "expression": "vzClicks()", "contextId": context, "awaitPromise": true, "returnByValue": true });
+        let web = w.clone();
+        login::call(&w, "Runtime.evaluate", p, move |v| {
+            if self.clicks.get() != context {
+                return;
+            }
+            let Some(useful) = v["result"]["value"].as_bool() else {
+                // The document is gone.
+                self.clicks.set(0);
+                return;
+            };
+            self.clicked.set(Some((Instant::now(), useful)));
+            self.follow_clicks(web, context);
+        });
+    }
+    pub fn inside(&self, id: u32) -> bool {
+        self.inner.borrow().iter().any(|f| f.0 == id)
+    }
+    // Runs a short script in one frame. The answer is empty when the frame is gone.
+    pub unsafe fn ask(self: Rc<Self>, id: u32, script: &str, done: impl FnOnce(String) + 'static) {
+        let frame = self.inner.borrow().iter().find(|f| f.0 == id).map(|f| f.1.clone());
+        let Some(frame) = frame.and_then(|f| f.cast::<ICoreWebView2Frame2>().ok()) else {
+            return done(String::new());
+        };
+        let done = Rc::new(Cell::new(Some(done)));
+        let last = done.clone();
+        let sent = frame.ExecuteScript(
+            PCWSTR(wide(script).as_ptr()),
+            &ExecuteScriptCompletedHandler::create(Box::new(move |_, text| {
+                if let Some(done) = done.take() {
+                    done(serde_json::from_str(&text).unwrap_or_default());
+                }
+                Ok(())
+            })),
+        );
+        if sent.is_err() {
+            if let Some(done) = last.take() {
+                done(String::new());
+            }
+        }
     }
     fn shown(self: &Rc<Self>) -> bool {
         SCREEN
@@ -92,9 +181,9 @@ impl Shield {
         }
         // Adverts often open on a harmless address first and move on from there.
         let opener = self.opener.borrow().clone();
-        if let Some((page, at)) = opener {
+        if let Some((page, embed, at)) = opener {
             let paused = EXEMPT.with_borrow(|list| list.contains(&hostname(&page)));
-            if at.elapsed().as_secs() < 10 && !paused && lists::popup(url, &page) {
+            if at.elapsed().as_secs() < 10 && !paused && (lists::popup(url, &page) || embed.is_some_and(|f| crate::rules::stranger(&page, &f, url))) {
                 post(Event::CloseId(id));
                 PostMessageW(hwnd(), site::BLOCKED, 0, 0);
                 return true;
@@ -359,9 +448,9 @@ impl Shield {
             })),
         )
     }
-    // Watches the boxes on a page from its start, and hides those of adverts as soon as they appear.
+    // Watches the clicks and boxes on a page from its start, and hides those of adverts as soon as they appear.
     fn watch(self: &Rc<Self>, w: &ICoreWebView2) {
-        if !self.enabled() || !store::pref("cosmetic") || !allowed(&self.address()) {
+        if !self.enabled() || !allowed(&self.address()) {
             return;
         }
         let (state, page, now) = (self.clone(), w.clone(), self.navigation.get());
@@ -377,6 +466,15 @@ impl Shield {
                     return;
                 }
                 *state.watched.borrow_mut() = this;
+                let (clicks, tab) = (state.clone(), next.clone());
+                login::call(&next, "Runtime.evaluate", json!({ "expression": include_str!("clicks.js"), "contextId": context }), move |_| {
+                    clicks.clicks.set(context);
+                    clicks.clicked.set(None);
+                    clicks.follow_clicks(tab, context);
+                });
+                if !store::pref("cosmetic") {
+                    return;
+                }
                 let web = next.clone();
                 login::call(&next, "Runtime.evaluate", json!({ "expression": include_str!("boxes.js"), "contextId": context }), move |_| {
                     state.boxes(web, context, now, vec![]);
