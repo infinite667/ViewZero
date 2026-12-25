@@ -330,9 +330,7 @@ impl Screen {
             g.panel(rect(6, y + 11, 3, TALL - 23), 1, color.unwrap_or(accent()));
         }
         let left = if slim { w / 2 - 9 } else { 17 };
-        if !draw_icon(g, &t.host, left, y + 9) {
-            g.mark(left, y + 9, 18);
-        }
+        t.icon(g, left, y + 9);
         if slim {
             if t.playing || t.muted {
                 g.panel(rect(left + 9, y + 17, 14, 14), 7, 0x302c3e);
@@ -399,9 +397,7 @@ impl Screen {
             g.panel(rect(x + wide / 2 - 16, 35, 32, 3), 2, color.unwrap_or(accent()));
         }
         let left = if t.pinned { x + (PIN - 21) / 2 } else { x + 11 };
-        if !draw_icon(g, &t.host, left, 12) {
-            g.mark(left, 12, 18);
-        }
+        t.icon(g, left, 12);
         if t.pinned {
             if t.playing || t.muted {
                 g.panel(rect(left + 9, 20, 14, 14), 7, 0x302c3e);
@@ -442,14 +438,14 @@ fn inside(x: i32, y: i32, w: i32, h: i32) -> RECT {
     let (t, b) = (y.max(start), (y + h).min(start + room));
     rect(x, t, w, (b - t).max(0))
 }
-unsafe fn draw_icon(g: &Canvas, host: &str, x: i32, y: i32) -> bool {
-    ICONS.with_borrow(|list| {
-        let Some((_, icon)) = list.iter().find(|i| i.0 == host && !host.is_empty()) else {
-            return false;
-        };
-        g.image(icon.0, x, y, 18);
-        true
-    })
+impl Item {
+    // The icon of the site, or the sign of ViewZero when there is none.
+    pub unsafe fn icon(&self, g: &Canvas, x: i32, y: i32) {
+        ICONS.with_borrow(|list| match list.iter().find(|i| i.0 == self.host && !self.host.is_empty()) {
+            Some((_, icon)) => g.image(icon.0, x, y, 18),
+            None => g.mark(x, y, 18),
+        });
+    }
 }
 pub unsafe fn install(web: &ICoreWebView2, id: u64) -> WinResult<()> {
     let mut token = 0;
