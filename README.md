@@ -57,7 +57,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Programming Language | Rust |
 | Platforms | Windows, Linux, macOS |
 | Setup Size | 6.7 MB on Windows |
-| Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules |
+| Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules, no adverts in YouTube videos on Windows |
 | Updates | From GitHub, after asking you (Windows) |
 | Licence | Source available |
 | Status | Early version |

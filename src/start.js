@@ -6,24 +6,28 @@
   // The person turned the Shield off for this site.
   if (EXEMPT.includes(host)) return;
 
+  // A proxy still works like the function of the browser, and prints the same text.
+  const real = new WeakMap();
+  const wrap = (type, name, act) => {
+    const d = type && Object.getOwnPropertyDescriptor(type.prototype, name);
+    if (!d || typeof d.value != "function") return;
+    const own = d.value;
+    d.value = new Proxy(own, { apply: (f, self, args) => act(f, self, args) });
+    real.set(d.value, own);
+    Object.defineProperty(type.prototype, name, d);
+  };
+  let plain = false;
+  // Only where something was changed at all.
+  const hide = () => { if (!plain) { plain = true; wrap(window.Function, "toString", (f, self, args) => call(f, real.get(self) || self, args)); } };
+
   // ---- Fingerprinting
   // What a page draws or plays comes back changed by less than anyone can see or hear. The change is different
   // on each site and after each start of ViewZero, and always the same in between, so it cannot be averaged out.
   const fingers = () => {
+    hide();
     let seed = 0x811c9dc5;
     for (const c of "SECRET" + host) seed = Math.imul(seed ^ c.charCodeAt(0), 0x01000193);
     const mix = n => { n = Math.imul(n ^ (n >>> 15) ^ seed, 0x2c1b3c6d); n = Math.imul(n ^ (n >>> 12), 0x297a2d39); return (n ^ (n >>> 15)) >>> 0; };
-    // A proxy still works like the function of the browser, and prints the same text.
-    const real = new WeakMap();
-    const wrap = (type, name, act) => {
-      const d = type && Object.getOwnPropertyDescriptor(type.prototype, name);
-      if (!d || typeof d.value != "function") return;
-      const own = d.value;
-      d.value = new Proxy(own, { apply: (f, self, args) => act(f, self, args) });
-      real.set(d.value, own);
-      Object.defineProperty(type.prototype, name, d);
-    };
-    wrap(window.Function, "toString", (f, self, args) => call(f, real.get(self) || self, args));
     const mod = (n, m) => ((n % m) + m) % m;
     // Sets the last bit of one colour in every thirteenth dot. Doing it twice changes nothing more.
     const dots = (data, w, h, left, top) => {
@@ -102,6 +106,38 @@
     delete Navigator.prototype.deviceMemory;
   };
 
+  // ---- Adverts on YouTube
+  // YouTube sends its list of adverts in the same answer as the video. The list is taken out before the player
+  // reads it, so there is no advert to show or to skip.
+  const youtube = () => {
+    hide();
+    const LISTS = ["adPlacements", "adSlots", "playerAds", "adBreakHeartbeatParams"];
+    const player = r => { if (r && typeof r == "object") for (const n of LISTS) if (n in r) delete r[n]; };
+    const short = e => e?.command?.reelWatchEndpoint?.adClientParams?.isAd;
+    const clean = data => {
+      try {
+        // Some answers hold several parts. A long list is something else.
+        const parts = Array.isArray(data) ? (data.length < 50 ? data : []) : [data];
+        for (const p of parts) if (p && typeof p == "object") {
+          player(p);
+          player(p.playerResponse);
+          player(p.endpoint?.watchEndpoint?.unserializedPrefetchData?.playerResponse);
+          for (const s of [p, p.reelWatchSequenceResponse]) if (Array.isArray(s?.entries) && s.entries.some(short)) s.entries = s.entries.filter(e => !short(e));
+        }
+      } catch {}
+      return data;
+    };
+    wrap({ prototype: JSON }, "parse", (f, self, args) => clean(call(f, self, args)));
+    wrap(window.Response, "json", (f, self, args) => call(f, self, args).then(clean));
+    const d = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, "response"), own = d.get;
+    d.get = new Proxy(own, { apply: (f, self, args) => { const r = call(f, self, args); return self.responseType == "json" ? clean(r) : r; } });
+    real.set(d.get, own);
+    Object.defineProperty(XMLHttpRequest.prototype, "response", d);
+    // The first video of a page comes inside the page itself.
+    let first;
+    Object.defineProperty(window, "ytInitialPlayerResponse", { get: () => first, set: v => { first = clean(v); }, enumerable: true, configurable: true });
+  };
+
   // ---- Privacy
   const quiet = () => {
     // Asks sites not to sell or share data. It has legal weight in some places.
@@ -114,5 +150,6 @@
   };
   try { quiet(); } catch {}
   if (FINGERS) try { fingers(); } catch {}
+  if (/^https:\/\/([a-z0-9-]+\.)*(youtube|youtube-nocookie|youtubekids)\.com$/.test(self.origin)) try { youtube(); } catch {}
 
 })();

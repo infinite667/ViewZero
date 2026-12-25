@@ -4,6 +4,7 @@ ViewZero shows this list after an update. Put the newest version first. Write ev
 
 ## 0.5.6
 
+- YouTube without adverts: Adverts before and during a video no longer play. ViewZero takes them out before the player sees them, so there is nothing to skip. If you turn the Shield off for YouTube, they come back.
 - Bug fix, slower start: Since 0.5.3, ViewZero took about three times as long to show its window. It now opens about twice as fast as 0.5.5.
 
 ## 0.5.5

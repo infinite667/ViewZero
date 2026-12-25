@@ -129,6 +129,28 @@ fn private_and_filtering() {
             script(&normal, "document.cookie='mode=regular'; document.cookie"),
             "\"mode=regular\""
         );
+        // Elsewhere nothing is taken out. On YouTube the adverts are gone before the page can read them.
+        let ads = r#"(()=>{const s='{"adPlacements":[1],"videoDetails":{"title":"a"},"playerResponse":{"adSlots":[1],"x":2}}';window.ytInitialPlayerResponse={playerAds:[1],x:3};return JSON.stringify([JSON.parse(s),window.ytInitialPlayerResponse])})()"#;
+        assert!(script(&normal, ads).contains("adSlots"));
+        let ((tx, rx), (again, back)) = (channel(), channel());
+        normal
+            .web
+            .add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+                    if tx.send(()).is_err() {
+                        let _ = again.send(());
+                    }
+                    Ok(())
+                })),
+                &mut 0,
+            )
+            .unwrap();
+        normal.navigate("https://www.youtube.com/watch?v=test");
+        wait_with_pump(rx).unwrap();
+        let left: String = serde_json::from_str(&script(&normal, ads)).unwrap();
+        assert_eq!(left, r#"[{"videoDetails":{"title":"a"},"playerResponse":{"x":2}},{"x":3}]"#);
+        normal.navigate("https://viewzero.invalid/");
+        wait_with_pump(back).unwrap();
         let shot = path.with_extension("png");
         assert!(!win.is_null());
         actions::capture(&normal.web, &shot.to_string_lossy()).unwrap();
