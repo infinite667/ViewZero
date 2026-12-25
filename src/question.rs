@@ -43,17 +43,21 @@ pub fn open() -> bool {
     OPEN.with_borrow(|o| !o.is_empty())
 }
 pub fn tell(text: &str) {
-    run(text, vec!["OK".into()], Kind::Plain);
+    run(text, vec!["OK".into()], Kind::Plain, false);
 }
 pub fn ask(text: &str, yes: &str, no: &str, kind: Kind) -> bool {
-    run(text, vec![yes.into(), no.into()], kind)
+    run(text, vec![yes.into(), no.into()], kind, false)
+}
+// A question that a page raised. It is under the address bar, where the site is named.
+pub fn site(text: &str, yes: &str, no: &str, kind: Kind) -> bool {
+    run(text, vec![yes.into(), no.into()], kind, true)
 }
 // The first paragraph is the question, and the rest explains it.
 fn parts(text: &str) -> (String, String) {
     let (a, b) = text.split_once("\n\n").unwrap_or((text, ""));
     (a.trim().into(), b.trim().into())
 }
-fn run(text: &str, buttons: Vec<String>, kind: Kind) -> bool {
+fn run(text: &str, buttons: Vec<String>, kind: Kind, site: bool) -> bool {
     let (title, body) = parts(text);
     let last = buttons.len() - 1;
     let ask = Ask {
@@ -81,8 +85,17 @@ fn run(text: &str, buttons: Vec<String>, kind: Kind) -> bool {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         GetMonitorInfoW(MonitorFromWindow(main, MONITOR_DEFAULTTONEAREST), &mut info);
         let area = info.rcWork;
-        let x = ((r.left + r.right - w) / 2).min(area.right - w).max(area.left);
-        let y = ((r.top + r.bottom - h) / 2).min(area.bottom - h).max(area.top);
+        // What a menu asks stays in the middle, over that menu.
+        let (x, y) = if site || owner == main {
+            let (left, width) = address_box(dimensions().0);
+            let mut at = POINT { x: px(left + width / 2) - w / 2, y: px(bar() + 6) };
+            ClientToScreen(main, &mut at);
+            (at.x, at.y)
+        } else {
+            ((r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2)
+        };
+        let x = x.min(area.right - w).max(area.left);
+        let y = y.min(area.bottom - h).max(area.top);
         // The name of the window is what a screen reader says.
         let win = CreateWindowExW(
             WS_EX_TOOLWINDOW,

@@ -88,7 +88,7 @@ pub unsafe fn prompts() {
                 return false;
             }
             let Some((key, what)) = permit::question(kind) else { return false };
-            let yes = actions::ask(&format!(
+            let yes = question::site(&format!(
                 "Allow {} to {what}?\n\nViewZero remembers your answer. You can change it with the button at the left of the address.",
                 p.origin
             ), "Allow", "Block", actions::Kind::Careful);
