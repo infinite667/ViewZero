@@ -865,6 +865,10 @@ unsafe extern "system" fn edit_proc(
     _: usize,
     _: usize,
 ) -> isize {
+    if msg == WM_CONTEXTMENU {
+        site::text_menu(win, lp);
+        return 0;
+    }
     let result = DefSubclassProc(win, msg, wp, lp);
     if msg == WM_PAINT && GetWindowTextLengthW(win) == 0 {
         let dc = GetDC(win);
@@ -896,6 +900,16 @@ unsafe extern "system" fn edit_proc(
         _ => {}
     }
     result
+}
+// The small text fields in ViewZero's windows keep the menu that Windows draws. This makes it dark.
+unsafe fn dark_menus() {
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    let lib = LoadLibraryExW(wide("uxtheme.dll").as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+    // It has only a number. 2 is "always dark".
+    if let Some(f) = (!lib.is_null()).then(|| GetProcAddress(lib, 135 as *const u8)).flatten() {
+        let mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
+        mode(2);
+    }
 }
 // How wide the unseen edge of a window is, where the mouse resizes it.
 unsafe fn edge(win: HWND) -> i32 {
@@ -1313,6 +1327,7 @@ pub fn run() {
         }
         if !std::env::args_os().any(|a| a == "--open") {
             darkus::early();
+            dark_menus();
         }
         let module = GetModuleHandleW(null());
         let name = wide("ViewZero");

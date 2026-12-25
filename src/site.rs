@@ -655,6 +655,8 @@ pub enum Pick {
     Reopen,
     Engine(i32),
     Tool(u32),
+    // A message for the text field, with its two values.
+    Text(usize, u32, usize, isize),
     More(Vec<Entry>),
 }
 #[derive(Clone)]
@@ -822,6 +824,42 @@ pub fn open_menu() {
         }
         panel::context(entries, at);
     }
+}
+// The menu of the address bar and of the search box on the start page.
+pub unsafe fn text_menu(field: HWND, at: isize) {
+    SetFocus(field);
+    suggest::hide();
+    let (mut from, mut to) = (0u32, 0u32);
+    SendMessageW(field, 0xb0, &raw mut from as usize, &raw mut to as isize);
+    let some = from != to;
+    let any = GetWindowTextLengthW(field) > 0;
+    let undo = SendMessageW(field, 0xc6, 0, 0) != 0;
+    let paste = windows_sys::Win32::System::DataExchange::IsClipboardFormatAvailable(13) != 0;
+    let item = |label: &str, icon: u16, key: &str, enabled: bool, m: u32, w: usize, l: isize| Entry::Item {
+        label: label.into(),
+        key: key.into(),
+        icon,
+        enabled,
+        pick: Pick::Text(field as usize, m, w, l),
+    };
+    let list = vec![
+        item("Undo", 0xe7a7, "Ctrl+Z", undo, WM_UNDO, 0, 0),
+        Entry::Line,
+        item("Cut", 0xe8c6, "Ctrl+X", some, WM_CUT, 0, 0),
+        item("Copy", 0xe8c8, "Ctrl+C", some, WM_COPY, 0, 0),
+        item("Paste", 0xe77f, "Ctrl+V", paste, WM_PASTE, 0, 0),
+        item("Delete", 0xe74d, "Del", some, WM_CLEAR, 0, 0),
+        Entry::Line,
+        item("Select all", 0xe8b3, "Ctrl+A", any, 0xb1, 0, -1),
+    ];
+    // Opened with the keyboard, it has no place of its own.
+    let mut p = POINT { x: at as i16 as i32, y: (at >> 16) as i16 as i32 };
+    if at == -1 {
+        let mut r = RECT::default();
+        GetWindowRect(field, &mut r);
+        p = POINT { x: r.left, y: r.bottom + px(6) };
+    }
+    panel::context(list, p);
 }
 // Every request needs an answer, or the page stays without a menu.
 pub fn close_menu(command: Option<i32>) {

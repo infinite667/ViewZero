@@ -147,6 +147,9 @@ fn private_and_filtering() {
             .unwrap();
         normal.navigate("https://www.youtube.com/watch?v=test");
         wait_with_pump(rx).unwrap();
+        // The page asks for the video without adverts, and other requests stay as they are.
+        let asked = script(&normal, r#"[JSON.stringify({playerRequest:{playbackContext:{contentPlaybackContext:{a:1}}}}),JSON.stringify({x:{contentPlaybackContext:{}}})].join()"#);
+        assert_eq!(asked.matches("isInlinePlaybackNoAd").count(), 1);
         let left: String = serde_json::from_str(&script(&normal, ads)).unwrap();
         assert_eq!(left, r#"[{"videoDetails":{"title":"a"},"playerResponse":{"x":2}},{"x":3},{"responseContext":{},"a":[{"richItemRenderer":{"content":{"video":1}}}]}]"#);
         normal.navigate("https://viewzero.invalid/");
