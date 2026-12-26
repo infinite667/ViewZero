@@ -398,5 +398,5 @@ var vzPage = (() => {
     v.told = [];
     return last;
   };
-  return { look, start, stop, next, put, read, heard, on: () => on, ready: () => typeof Readability == "function" };
+  return { look, start, stop, next, put, read, heard, open: () => !!view, on: () => on, ready: () => typeof Readability == "function" };
 })();

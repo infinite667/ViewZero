@@ -2,6 +2,10 @@
 mod version;
 fn main() {
     println!("cargo:rerun-if-changed=../packaging/version.rs");
+    // Only Windows programs carry these details.
+    if std::env::var_os("CARGO_CFG_WINDOWS").is_none() {
+        return;
+    }
     let mut res = version::start();
     version::record(&mut res, 16, 1, &version::details("ViewZero-Torrent.exe", "ViewZero torrent downloader"));
     let path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("torrent.res");

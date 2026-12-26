@@ -38,7 +38,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - HTTP addresses are tried over HTTPS first. ViewZero asks before opening a site without encryption. Local addresses are exempt.
 - Sites can ask for the camera, microphone, location and clipboard. An answer lasts until the window closes, unless you choose Allow or Block for the site in the site menu. Kinds of access that the site menu does not list are blocked.
 - Popups that follow a click open in a tab and keep their link to the page that opened them. Other popups are blocked, and so are popups that the filter lists name.
-- ViewZero for Windows looks for a new version on GitHub at launch and on the About page. It installs one only after you agree, and only if the file matches the SHA-256 that GitHub lists. You can turn off the check at launch. The Linux and Mac versions do not update themselves yet.
+- ViewZero for Windows and Linux looks for a new version on GitHub at launch and on the About page. It installs one only after you agree, and only if the file matches the SHA-256 that GitHub lists. You can turn off the check at launch. The Mac version does not update itself yet.
 - A blocked request fails like a lost connection, so a page cannot take our answer as a sign that it got through.
 - `assets/extra.txt` adds ViewZero's own rules for advertising and measurement services that the public lists leave out. They apply to other sites only, so the services' own pages still open.
 - On YouTube, the list of adverts comes in the same answer as the video. `src/start.js` takes that list out before the player reads it, so no advert starts. It also takes adverts out of Shorts, the home page, search and the list beside a video. YouTube changes often, so this part may need updates. When you go from one video to the next, the page also asks for the video without adverts, because the server can hold back a video that had adverts planned. The first video of a freshly opened page comes inside the page itself, so nothing can be asked there.
@@ -158,7 +158,7 @@ The engine is Mozilla's Bergamot, the one in Firefox. It runs as WebAssembly in 
 - It only makes outgoing connections and does not upload, so Windows has no reason to ask about network access. Others who share the torrent can see your IP address, as with every torrent app. This is also true in private windows.
 - Files go to `Downloads\ViewZero torrents`, where every torrent has a folder of its own. A new torrent never overwrites a file: its folder gets a number if the name is taken. File names that could leave that folder are refused. Finished files carry the Windows mark for files from the internet.
 - Torrents have a page of their own under Downloads. Unfinished ones stay there after a restart and wait for "Resume". "Cancel" removes the unfinished files. Private windows remember nothing.
-- Linux and macOS do not have this yet.
+- Linux has the same downloader as `viewzero-torrent`. macOS does not have it yet.
 
 ## Building and checking
 
@@ -168,7 +168,9 @@ For setup, run `packaging\windows.ps1` from PowerShell. The script builds the ap
 
 ## Other platforms
 
-Linux and macOS have simpler native WebKit interfaces. They share tab titles, reopening tabs, popups, site permissions, HTTPS first, ViewZero's own error pages, the right-click tools, screenshots, recording and bookmarks. They do not include the Windows dashboard, download manager, automatic EasyList updates or the Windows setup.
+Linux uses GTK 3 and WebKitGTK, and has the features of the Windows version. The files are `src/linux_*.rs`. Where the web engine has no way to do something, ViewZero does it another way or leaves it out: some extensions do not work, cookies can only be deleted all at once, and downloads cannot be paused.
+
+macOS has a simpler native WebKit interface, with tab titles, reopening tabs, popups, site permissions, HTTPS first, error pages, the right-click tools, screenshots, recording and bookmarks.
 
 - Linux saves to `Pictures/ViewZero` and `Videos/ViewZero`. Recordings have no sound and need an H.264 encoder such as `gstreamer1.0-plugins-ugly`.
 - macOS saves to `Pictures/ViewZero` and `Movies/ViewZero`. Recording needs macOS 15 and the Screen Recording permission. Tabs are not unloaded automatically.

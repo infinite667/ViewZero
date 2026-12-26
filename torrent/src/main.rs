@@ -12,7 +12,6 @@ use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
     io::{BufRead, Write},
-    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -44,11 +43,14 @@ struct Places {
 
 fn main() {
     // Libraries of Windows come from Windows only, never from the folder of the program.
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn SetDefaultDllDirectories(flags: u32) -> i32;
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn SetDefaultDllDirectories(flags: u32) -> i32;
+        }
+        unsafe { SetDefaultDllDirectories(0x800) };
     }
-    unsafe { SetDefaultDllDirectories(0x800) };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .max_blocking_threads(4)
@@ -224,7 +226,7 @@ fn names(list: &ListOnlyResponse) -> Result<Vec<PathBuf>> {
             continue;
         }
         if !f.filename.iter_components().all(|c| plain(&c)) {
-            bail!("This torrent has a file name that Windows does not allow.");
+            bail!("This torrent has a file name that is not allowed.");
         }
         out.push(f.filename.to_pathbuf());
     }
@@ -265,7 +267,9 @@ fn remove_own(folder: &Path, places: &Places) {
         let _ = std::fs::remove_dir(folder);
     }
 }
+#[cfg(windows)]
 fn lock(places: &Places, hash: &str) -> Result<Option<File>> {
+    use std::os::windows::fs::OpenOptionsExt;
     let Some(state) = &places.state else { return Ok(None) };
     std::fs::create_dir_all(state)?;
     OpenOptions::new()
@@ -278,6 +282,26 @@ fn lock(places: &Places, hash: &str) -> Result<Option<File>> {
         .open(state.join(format!("{hash}.lock")))
         .map(Some)
         .map_err(|_| anyhow!("This torrent is already downloading."))
+}
+// Held until the file is closed, also when the program ends unexpectedly.
+#[cfg(unix)]
+fn lock(places: &Places, hash: &str) -> Result<Option<File>> {
+    use std::os::fd::AsRawFd;
+    unsafe extern "C" {
+        fn flock(file: i32, operation: i32) -> i32;
+    }
+    let Some(state) = &places.state else { return Ok(None) };
+    std::fs::create_dir_all(state)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state.join(format!("{hash}.lock")))?;
+    // Exclusive, and do not wait.
+    if unsafe { flock(file.as_raw_fd(), 2 | 4) } != 0 {
+        return Err(anyhow!("This torrent is already downloading."));
+    }
+    Ok(Some(file))
 }
 async fn add(
     session: &Arc<Session>,
@@ -374,7 +398,11 @@ fn report(items: &Items) {
         say(&json!({"torrents": out}));
     }
 }
+// Linux never runs a downloaded file by itself, so there is nothing to mark.
+#[cfg(not(windows))]
+fn mark(_: &Path) {}
 // Windows warns before it runs a file with this mark, as it does for any other download.
+#[cfg(windows)]
 fn mark(file: &Path) {
     let mut name = file.as_os_str().to_owned();
     name.push(":Zone.Identifier");

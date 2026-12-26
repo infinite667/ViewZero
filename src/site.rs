@@ -220,7 +220,7 @@ pub fn leave_error() {
             let mut uri = PWSTR::null();
             if web.Source(&mut uri).is_ok() {
                 let url = take_pwstr(uri);
-                if allowed(&url) {
+                if opens(&url) {
                     post(Event::Restore(shield.tab.get(), url));
                     return;
                 }
@@ -465,7 +465,7 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64, shield: &Rc<Shield>) -> WinR
             let free = choice == permit::Choice::Allow;
             if choice == permit::Choice::Block
                 || !(user.as_bool() || free)
-                || !(allowed(&url) || blank(&url))
+                || !(allowed(&url) || blank(&url) || crate::browser::local::local(&url) && crate::browser::local::local(&shield.address()))
             {
                 return a.SetHandled(true);
             }
@@ -919,6 +919,7 @@ pub fn blank(url: &str) -> bool {
     url.is_empty() || url == "about:blank"
 }
 pub fn shutdown() {
+    actions::shutdown();
     end_notice();
     PROMPTS.take();
     UPGRADES.take();
@@ -926,11 +927,14 @@ pub fn shutdown() {
     extension::close();
     extension::forget();
 }
-// "ViewZero.exe --open <address>" is how Windows hands over a link.
+// "ViewZero.exe --open <address or file>" is how Windows hands over a link or a file.
 pub fn requested() -> Option<String> {
-    let mut args = std::env::args().skip(1);
-    args.find(|a| a == "--open")?;
-    args.next().filter(|u| allowed(u))
+    asked()?.ok()
+}
+// Err names a file that no browser can show.
+pub fn asked() -> Option<std::result::Result<String, String>> {
+    static ASKED: std::sync::OnceLock<Option<std::result::Result<String, String>>> = std::sync::OnceLock::new();
+    ASKED.get_or_init(|| crate::browser::local::wanted(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()))).clone()
 }
 const LINK: usize = 0x565a4c31;
 pub unsafe fn hand_over() -> bool {
@@ -967,7 +971,7 @@ pub unsafe fn receive(data: isize) -> isize {
     let Ok(url) = std::str::from_utf8(bytes) else {
         return 0;
     };
-    if !allowed(url) {
+    if !opens(url) {
         return 0;
     }
     if IsIconic(hwnd()) != 0 {

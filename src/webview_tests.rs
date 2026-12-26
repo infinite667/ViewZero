@@ -175,7 +175,7 @@ fn private_and_filtering() {
         assert!(saved);
         assert!(std::fs::read(&shot).unwrap().starts_with(b"\x89PNG"));
         std::fs::remove_file(shot).unwrap();
-        actions::install(&normal.web.cast().unwrap()).unwrap();
+        actions::install(&normal.web.cast().unwrap(), 1).unwrap();
         script(
             &normal,
             r#"(()=>{const a=document.createElement('a');a.download='viewzero-test.txt';a.href=URL.createObjectURL(new Blob(['ViewZero test'],{type:'text/plain'}));a.click();})()"#,

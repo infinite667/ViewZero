@@ -361,7 +361,7 @@ pub fn title(url: &str, title: &str) {
     }
 }
 // Saved pages with the first typed word in the address or the title. The latest come first.
-pub fn matching(typed: &str) -> Vec<suggest::Found> {
+pub fn matching(typed: &str) -> Vec<crate::matching::Found> {
     let Some(word) = typed.split_whitespace().next().filter(|_| !private()) else {
         return vec![];
     };
@@ -371,7 +371,7 @@ pub fn matching(typed: &str) -> Vec<suggest::Found> {
         "SELECT id,dec(value),dec(title),COALESCE(visits,1),kind FROM library WHERE kind IN('history','bookmarks') AND (dec(value) LIKE {like} ESCAPE '\\' OR dec(title) LIKE {like} ESCAPE '\\') ORDER BY id DESC LIMIT 500"
     ))
     .into_iter()
-    .map(|r| suggest::Found {
+    .map(|r| crate::matching::Found {
         bookmark: r[4] == "bookmarks",
         // The × is for history. A bookmark has its own page.
         id: if r[4] == "history" { r[0].parse().unwrap_or(0) } else { 0 },
@@ -478,7 +478,7 @@ pub fn contains(kind: &str, url: &str) -> bool {
     .is_empty()
 }
 pub fn bookmark(url: &str) {
-    if !allowed(url) || private() {
+    if !opens(url) || private() {
         return;
     }
     if contains("bookmarks", url) {
@@ -723,7 +723,7 @@ pub fn save_session(s: Session) {
     // The tab in front is always among those that are kept.
     let from = s.at.saturating_sub(199);
     for (i, (url, title, pinned, group)) in s.tabs.iter().enumerate().skip(from).take(200) {
-        if allowed(url) {
+        if opens(url) {
             let (url, title, front) = (hide(url), hide(title), i == s.at);
             sql += &format!("INSERT INTO tabs VALUES({i},{url},{title},{},{group},{});", *pinned as i32, front as i32);
         }
@@ -745,7 +745,7 @@ pub fn session() -> Session {
 fn stored_session() -> Session {
     let mut s = Session::default();
     for r in query("SELECT dec(url),dec(title),pinned,grp,front FROM tabs ORDER BY n") {
-        if allowed(&r[0]) {
+        if opens(&r[0]) {
             if r[4] == "1" {
                 s.at = s.tabs.len();
             }

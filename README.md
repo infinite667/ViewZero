@@ -57,8 +57,8 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Programming Language | Rust |
 | Platforms | Windows, Linux, macOS |
 | Setup Size | 6.7 MB on Windows |
-| Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules, no adverts in YouTube videos on Windows |
-| Updates | From GitHub, after asking you (Windows) |
+| Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules, no adverts in YouTube videos on Windows and Linux |
+| Updates | From GitHub, after asking you (Windows and Linux) |
 | Licence | Source available |
 | Status | Early version |
 
@@ -84,12 +84,13 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Torrents | Asks what to do with a magnet link, and can download it |
 | Private and Guest Windows | Keep no history. A guest window also shows nothing of yours |
 | Screenshots | Saves the page as a picture |
+| Local Files | Opens web pages, PDF files, pictures, text and videos from your PC |
 | Page Recording | Records the page as a video |
 | Translation | Translates pages into your language on your own PC. No text is sent anywhere |
 | Reading Mode | Shows only the article, with your text size and colours |
 | Vertical Tabs | Shows the tabs as a list at the side instead of at the top |
 | Sleeping Tabs | Frees memory from tabs you do not use |
-| Bookmarks and History | Kept on your PC only, encrypted on Windows |
+| Bookmarks and History | Kept on your PC only, encrypted on Windows and Linux |
 
 ---
 
@@ -161,17 +162,18 @@ ViewZero is this small because it uses Microsoft WebView2, the web engine that W
 | Bookmarks and reopening tabs | ✓ | ✓ | ✓ |
 | Screenshots | ✓ | ✓ | ✓ |
 | Page recording | ✓ | Without sound | macOS 15 or newer |
-| Full EasyList and EasyPrivacy | ✓ | | |
-| Downloads | ✓ | | |
-| Delete data by time or on exit | ✓ | | |
-| Passwords | ✓ | | |
-| Tab groups | ✓ | | |
-| Import from other browsers | ✓ | | |
-| Translation and reading mode | ✓ | | |
-| Vertical tabs | ✓ | | |
-| Extensions | ✓ | | |
-| Torrents | ✓ | | |
-| Updates inside the browser | ✓ | | |
+| Opens files from your PC, such as HTML and PDF | ✓ | ✓ | |
+| Full EasyList and EasyPrivacy | ✓ | ✓ | |
+| Downloads | ✓ | ✓ | |
+| Delete data by time or on exit | ✓ | Cookies only all at once | |
+| Passwords | ✓ | ✓ | |
+| Tab groups | ✓ | ✓ | |
+| Import from other browsers | ✓ | ✓ | |
+| Translation and reading mode | ✓ | ✓ | |
+| Vertical tabs | ✓ | ✓ | |
+| Extensions | ✓ | Some | |
+| Torrents | ✓ | ✓ | |
+| Updates inside the browser | ✓ | ✓ | |
 
 ---
 
@@ -194,7 +196,7 @@ ViewZero is not signed:
 
 ## Extensions
 
-ViewZero for Windows can use Chrome extensions.
+ViewZero for Windows and Linux can use Chrome extensions. The Linux web engine has no support for them, so ViewZero runs them itself there and fewer of them work.
 
 1. Press the puzzle button beside the address bar, then "Open Extension Store".
 2. Open the page of an extension.
@@ -205,11 +207,11 @@ The same page turns extensions on and off, opens them, looks for updates and rem
 
 ## Passwords
 
-ViewZero for Windows can save your passwords. Choose a master password once, in the Vault. The padlock button beside the menu opens it, and it has a section in Settings. After a sign-in ViewZero asks whether to save it. Next time a small prompt offers to fill it in. Each profile has its own Vault.
+ViewZero for Windows and Linux can save your passwords. Choose a master password once, in the Vault. The padlock button beside the menu opens it, and it has a section in Settings. After a sign-in ViewZero asks whether to save it. Next time a small prompt offers to fill it in. Each profile has its own Vault.
 
 - AES-256-GCM encrypts the passwords. Quantum computers are not expected to break 256-bit keys.
 - Argon2id turns the master password into a key. Each guess costs 256 MB of memory and about a second.
-- The file is also tied to your Windows account. A backup opens on another PC with the master password.
+- On Windows, the file is also tied to your account. A backup opens on another PC with the master password.
 - Nobody can recover a forgotten master password.
 
 ## Torrents
@@ -253,8 +255,8 @@ These are for Windows.
 |---|---|---|---|
 | Interface | Win32 and GDI+ | GTK 3 | AppKit |
 | Web Engine | Microsoft WebView2 | WebKitGTK | WebKit |
-| Ad Blocking | adblock-rust | WebKit content rules | WebKit content rules |
-| Torrents | librqbit, in a program of its own | | |
+| Ad Blocking | adblock-rust | adblock-rust and WebKit content rules | WebKit content rules |
+| Torrents | librqbit, in a program of its own | The same | |
 
 ---
 
@@ -262,10 +264,10 @@ These are for Windows.
 
 - ViewZero has no account and sends no data about you to its developer.
 - Searches you type in the address bar go to your search engine to get suggestions. Addresses do not, and private windows never send any. Turn it off in Privacy.
-- History and bookmarks stay on your PC. On Windows they are encrypted for your account, so another account or a copy of the files cannot read them. A program that runs in your own account could. On Linux and macOS they are not encrypted.
+- History and bookmarks stay on your PC. On Windows they are encrypted for your account, so another account or a copy of the files cannot read them. A program that runs in your own account could. On Linux they are encrypted while ViewZero is closed. On macOS they are not encrypted.
 - Translation runs on your PC. Mozilla's server sees which languages you download, but never a page or its address.
 - Profiles exist only on your PC. There is no sync between devices.
-- ViewZero for Windows remembers what each site may use, and you can change it at the left end of the address. On Linux and macOS, permissions last until the window closes.
+- ViewZero for Windows and Linux remembers what each site may use, and you can change it at the left end of the address. On macOS, permissions last until the window closes.
 - An update installs only after you agree, and only if the file matches the checksum on GitHub.
 - A torrent never overwrites your files, and unsafe file names are refused.
 
@@ -275,7 +277,7 @@ These are for Windows.
 
 - ViewZero is an early version. For sensitive work, use a browser with a longer record.
 - Some ads can still appear, above all those that come from the site itself.
-- The Linux and macOS versions have fewer features and do not update themselves.
+- The macOS version has fewer features and does not update itself. On Linux, downloads can be cancelled but not paused.
 - The files are not signed.
 - A translation is made by a computer and can be wrong. Check important text in the original.
 

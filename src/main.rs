@@ -10,6 +10,18 @@ mod platform;
 #[cfg(target_os = "macos")]
 #[path = "mac.rs"]
 mod platform;
+#[cfg(any(target_os = "linux", all(test, windows)))]
+mod convert;
+#[cfg(any(windows, target_os = "linux"))]
+mod exports;
+#[cfg(any(windows, target_os = "linux"))]
+mod addons;
+#[cfg(any(windows, target_os = "linux"))]
+mod sealed;
+#[cfg(any(windows, target_os = "linux"))]
+mod filters;
+#[cfg(any(windows, target_os = "linux"))]
+mod matching;
 mod rules;
 mod shield;
 

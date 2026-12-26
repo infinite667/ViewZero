@@ -286,7 +286,7 @@ impl Shield {
                     if site::blank(&url) || site::source_of(&url).is_some() {
                         return Ok(());
                     }
-                    if !allowed(&url) || site::upgrade(&web, id, &url, &state.upgraded) {
+                    if !opens(&url) || site::upgrade(&web, id, &url, &state.upgraded) {
                         a.SetCancel(true)?;
                         return Ok(());
                     }

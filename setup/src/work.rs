@@ -29,6 +29,16 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\ViewZero";
 const CLIENT: &str = r"Software\Clients\StartMenuInternet\ViewZero";
 const HANDLER: &str = r"Software\Classes\ViewZeroURL";
+// Files on this PC, such as a page or a PDF, open with this.
+const FILE: &str = r"Software\Classes\ViewZeroFile";
+const APP: &str = r"Software\Classes\Applications\ViewZero.exe";
+const OFFERS: [&str; 12] = [
+    ".html", ".htm", ".xhtml", ".xht", ".shtml", ".mhtml", ".mht", ".pdf", ".svg", ".xml", ".webp", ".json",
+];
+// The list in src/local.rs is what ViewZero opens. These are the common ones besides.
+const ALSO: [&str; 16] = [
+    ".txt", ".log", ".md", ".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".avif", ".bmp", ".mp4", ".webm", ".mp3", ".wav", ".ogg",
+];
 const ENGINE: &str =
     r"Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
 const TORRENT: &str = "ViewZero-Torrent.exe";
@@ -422,12 +432,42 @@ pub fn install(
     ] {
         set(&path, name, value)?;
     }
+    offer(&caps, &open, &icon)?;
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, null(), null()) };
     Ok(())
 }
+// "Open with" in File Explorer lists ViewZero for these. The person chooses what opens them.
+fn offer(caps: &str, open: &str, icon: &str) -> Result<(), String> {
+    for (path, name, value) in [
+        (FILE.to_string(), "", "ViewZero file"),
+        (format!(r"{FILE}\DefaultIcon"), "", icon),
+        (format!(r"{FILE}\shell\open\command"), "", open),
+        (APP.to_string(), "FriendlyAppName", "ViewZero"),
+        (format!(r"{APP}\shell\open\command"), "", open),
+    ] {
+        set(&path, name, value)?;
+    }
+    for kind in OFFERS {
+        set(&format!(r"{caps}\FileAssociations"), kind, "ViewZeroFile")?;
+        set(&format!(r"Software\Classes\{kind}\OpenWithProgids"), "ViewZeroFile", "")?;
+    }
+    for kind in OFFERS.iter().chain(&ALSO) {
+        set(&format!(r"{APP}\SupportedTypes"), kind, "")?;
+    }
+    Ok(())
+}
+unsafe fn withdraw() {
+    for key in [UNINSTALL, CLIENT, HANDLER, FILE, APP] {
+        RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr());
+    }
+    for kind in OFFERS {
+        let list = wide(&format!(r"Software\Classes\{kind}\OpenWithProgids"));
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, list.as_ptr(), wide("ViewZeroFile").as_ptr());
+    }
+}
 #[cfg(feature = "remover")]
 pub fn install(_: bool, _: bool, _: bool, _: &dyn Fn(&str)) -> Result<(), String> {
-    let _ = (replace, shortcut, set, number, &FOLDERID_Desktop);
+    let _ = (replace, shortcut, set, number, offer, &FOLDERID_Desktop);
     Err("This file only removes ViewZero.".into())
 }
 pub fn launch() {
@@ -458,9 +498,7 @@ pub fn remove(data: bool, report: &dyn Fn(&str)) -> Result<(), String> {
         let _ = fs::remove_file(place.join("ViewZero.lnk"));
     }
     unsafe {
-        for key in [UNINSTALL, CLIENT, HANDLER] {
-            RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr());
-        }
+        withdraw();
         RegDeleteKeyValueW(
             HKEY_CURRENT_USER,
             wide(r"Software\RegisteredApplications").as_ptr(),
@@ -508,6 +546,7 @@ pub fn tidy() {
 #[cfg(all(test, not(feature = "remover")))]
 mod tests {
     use super::*;
+    use std::ptr::null_mut;
     #[test]
     fn payload_is_complete() {
         let files = payload().unwrap();
@@ -528,5 +567,48 @@ mod tests {
         assert!(!microsoft_signed(&file), "a changed file must be refused");
         fs::remove_file(file).unwrap();
         assert!(!microsoft_signed(&std::env::current_exe().unwrap()));
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ptr::null_mut;
+    fn read(path: &str, name: &str) -> Option<String> {
+        let (mut buf, mut size) = ([0u16; 300], 600);
+        let failed = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, wide(path).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr().cast(), &mut size)
+        };
+        (failed == 0).then(|| String::from_utf16_lossy(&buf[..(size as usize / 2).saturating_sub(1)]))
+    }
+    // Works in a key of its own, never in the real settings.
+    #[test]
+    fn files_are_offered_and_withdrawn() {
+        let own = r"Software\ViewZeroSetupTest";
+        unsafe {
+            let mut key = null_mut();
+            assert_eq!(RegCreateKeyW(HKEY_CURRENT_USER, wide(own).as_ptr(), &mut key), 0);
+            assert_eq!(RegOverridePredefKey(HKEY_CURRENT_USER, key), 0);
+            let done = offer(&format!(r"{CLIENT}\Capabilities"), "\"C:\\V\\ViewZero.exe\" --open \"%1\"", "icon");
+            let other = set(r"Software\Classes\.pdf\OpenWithProgids", "Other", "");
+            let there = [
+                read(&format!(r"{FILE}\shell\open\command"), ""),
+                read(&format!(r"{APP}\shell\open\command"), ""),
+                read(r"Software\Classes\.html\OpenWithProgids", "ViewZeroFile"),
+                read(&format!(r"{CLIENT}\Capabilities\FileAssociations"), ".pdf"),
+                read(&format!(r"{APP}\SupportedTypes"), ".png"),
+            ];
+            withdraw();
+            let left = [read(&format!(r"{FILE}\shell\open\command"), ""), read(r"Software\Classes\.pdf\OpenWithProgids", "ViewZeroFile")];
+            let kept = read(r"Software\Classes\.pdf\OpenWithProgids", "Other");
+            RegOverridePredefKey(HKEY_CURRENT_USER, null_mut());
+            RegCloseKey(key);
+            RegDeleteTreeW(HKEY_CURRENT_USER, wide(own).as_ptr());
+            assert!(done.is_ok() && other.is_ok());
+            assert_eq!(there[0].as_deref(), Some("\"C:\\V\\ViewZero.exe\" --open \"%1\""));
+            assert_eq!(there[1], there[0]);
+            assert_eq!(there[2..], [Some(String::new()), Some("ViewZeroFile".into()), Some(String::new())]);
+            assert_eq!(left, [None, None]);
+            assert_eq!(kept.as_deref(), Some(""));
+        }
     }
 }

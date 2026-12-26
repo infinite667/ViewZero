@@ -1,0 +1,16 @@
+[package]
+name = "viewzero-setup-linux"
+version = "0.5.8"
+authors = ["Murat Mehmeti"]
+edition = "2021"
+license-file = "../LICENSE"
+publish = false
+
+[workspace]
+
+[profile.release]
+opt-level = "z"
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true

@@ -179,5 +179,5 @@
   try { quiet(); } catch {}
   if (FINGERS) try { fingers(); } catch {}
   if (/^https:\/\/([a-z0-9-]+\.)*(youtube|youtube-nocookie|youtubekids)\.com$/.test(self.origin)) try { youtube(); } catch {}
-
+  // LINUX
 })();

@@ -292,7 +292,7 @@ impl Browser {
         }
         i
     }
-    pub(super) fn save(&self) -> Session {
+    pub fn save(&self) -> Session {
         let kept: Vec<&Tab> = self.tabs.iter().filter(|t| !t.url.is_empty()).collect();
         Session {
             at: kept.iter().position(|t| t.key == self.current().key).unwrap_or(0),

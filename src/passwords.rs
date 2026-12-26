@@ -664,7 +664,7 @@ fn import_file() {
     let file = choose(false, "", "Passwords from another browser\0*.csv\0");
     if let Some(file) = file {
         let mut text = std::fs::read(&file).map_or(String::new(), |b| String::from_utf8_lossy(&b).into_owned());
-        let found = table(&text);
+        let found = crate::exports::table(&text, |u| permit::site(u).filter(|s| login::safe(s)));
         text.zeroize();
         let mut added = 0;
         if !found.is_empty() {
@@ -679,41 +679,6 @@ fn import_file() {
         });
     }
     open(Passwords);
-}
-// The columns differ between browsers, so their names decide.
-fn table(text: &str) -> Vec<Entry> {
-    let mut rows: Vec<Vec<String>> = vec![vec![String::new()]];
-    let (mut quoted, mut chars) = (false, text.trim_start_matches('\u{feff}').chars().peekable());
-    while let Some(c) = chars.next() {
-        let row = rows.last_mut().unwrap();
-        match c {
-            '"' if quoted && chars.peek() == Some(&'"') => {
-                chars.next();
-                row.last_mut().unwrap().push('"');
-            }
-            '"' => quoted = !quoted,
-            ',' if !quoted => row.push(String::new()),
-            '\n' if !quoted => rows.push(vec![String::new()]),
-            '\r' if !quoted => {}
-            c => row.last_mut().unwrap().push(c),
-        }
-    }
-    let find = |names: &[&str]| rows[0].iter().position(|h| names.contains(&h.trim().to_lowercase().as_str()));
-    let (Some(url), Some(pass)) = (find(&["url", "login_uri", "website", "origin"]), find(&["password", "login_password"])) else {
-        return vec![];
-    };
-    let user = find(&["username", "login_username", "user", "email"]);
-    let list = rows[1..]
-        .iter()
-        .filter_map(|r| {
-            let site = permit::site(r.get(url)?).filter(|s| login::safe(s))?;
-            let pass = r.get(pass).filter(|p| !p.is_empty())?.clone();
-            let user = user.and_then(|u| r.get(u)).cloned().unwrap_or_default();
-            Some(Entry { id: 0, site, user, pass, changed: 0 })
-        })
-        .collect();
-    rows.iter_mut().flatten().for_each(|s| s.zeroize());
-    list
 }
 fn restore() {
     if let Some(from) = choose(false, "", "ViewZero backup\0*.vault\0") {
@@ -1068,16 +1033,6 @@ impl Draw<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn reads_exports() {
-        let chrome = "\u{feff}name,url,username,password,note\r\nA,https://a.example/login?x,me,\"p,\"\"1\"\"\",\r\nB,android://x,me,q,\r\nC,http://c.example/,me,q,\r\n";
-        let l = table(chrome);
-        assert_eq!((l.len(), l[0].site.as_str(), l[0].pass.as_str()), (1, "https://a.example", "p,\"1\""));
-        let firefox = "\"url\",\"username\",\"password\",\"httpRealm\"\n\"https://b.example\",\"you\",\"two\nlines\",\"\"";
-        let l = table(firefox);
-        assert_eq!((l[0].user.as_str(), l[0].pass.as_str()), ("you", "two\nlines"));
-        assert!(table("nothing").is_empty() && table("").is_empty());
-    }
     #[test]
     fn keeps_one_for_each_person() {
         let mut l = vec![];
