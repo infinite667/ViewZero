@@ -186,6 +186,15 @@ pub fn take_popup(id: u64) -> Option<(P, String)> {
         Some((view, from))
     })
 }
+// A moment later, so that it comes after the advert that the page itself sends this tab to.
+unsafe extern "C" fn follow(data: P) -> i32 {
+    let (w, link) = *Box::from_raw(data as *mut (P, String));
+    // The tab may be closed by now.
+    if panels::VIEWS.with_borrow(|v| v.contains(&w)) {
+        webkit_web_view_load_uri(w, c(&link).as_ptr());
+    }
+    0
+}
 unsafe extern "C" fn open_popup(w: P, action: P, id: P) -> P {
     let url = string(webkit_uri_request_get_uri(webkit_navigation_action_get_request(action)));
     let blank = url.is_empty() || url == "about:blank";
@@ -216,7 +225,7 @@ unsafe extern "C" fn open_popup(w: P, action: P, id: P) -> P {
         shield::note(w, &url);
         // The page opened a copy of itself in place of the link, so ViewZero follows the link.
         if rules::copy_of(&from, &url) && allowed(&link) && !rules::copy_of(&from, &link) {
-            webkit_web_view_load_uri(w, c(&link).as_ptr());
+            g_timeout_add(60, follow, Box::into_raw(Box::new((w, link))).cast());
         }
         return NIL;
     }
