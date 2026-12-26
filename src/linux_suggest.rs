@@ -413,6 +413,15 @@ unsafe fn fill(entry: P, text: &str) {
     gtk_editable_set_position(entry, -1);
     QUIET.set(false);
 }
+// The address of the page. It is not typed, so nothing is suggested for it.
+pub unsafe fn put(entry: P, text: &str) {
+    if LIST.with_borrow(|l| l.entry == entry as usize) {
+        hide();
+    }
+    QUIET.set(true);
+    gtk_entry_set_text(entry, c(text).as_ptr());
+    QUIET.set(false);
+}
 // Up and Down walk the list, Enter opens the choice, Escape closes it.
 unsafe extern "C" fn pressed(entry: P, event: P, _: P) -> i32 {
     let (count, at, typed, completed) = LIST.with_borrow(|l| (l.rows.len(), l.at, l.typed.clone(), l.completed));

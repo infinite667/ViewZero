@@ -17,6 +17,7 @@ struct GError {
 }
 #[link(name = "gtk-3")]
 extern "C" {
+    fn gtk_label_set_justify(l: P, how: i32);
     fn gtk_popover_popup(p: P);
     fn gtk_widget_queue_draw(w: P);
     fn gtk_window_fullscreen(w: P);
@@ -160,6 +161,8 @@ thread_local! {
     static BARS: Cell<[P; 2]> = const { Cell::new([NIL; 2]) };
     static BUTTONS: Cell<[P; 3]> = const { Cell::new([NIL; 3]) };
     static HINT: Cell<P> = const { Cell::new(NIL) };
+    static HOST: Cell<P> = const { Cell::new(NIL) };
+    static LOGO: Cell<P> = const { Cell::new(NIL) };
     static RECORD: Cell<P> = const { Cell::new(NIL) };
     static FULL: Cell<bool> = const { Cell::new(false) };
     static ERROR: Cell<Option<&'static str>> = const { Cell::new(None) };
@@ -1008,11 +1011,22 @@ pub unsafe fn toolbar(tabs: P, bar: P) {
     }
     g_timeout_add_seconds(60, sweep, NIL);
 }
+pub unsafe fn error_mark(group: P) {
+    let logo = art::logo(66);
+    LOGO.set(logo);
+    gtk_box_pack_start(group, logo, 0, 0, 0);
+}
 // The home screen doubles as the error page.
 pub unsafe fn error_page(group: P) {
     let hint = gtk_label_new(c"".as_ptr());
+    gtk_widget_set_name(hint, c"hint".as_ptr());
+    gtk_label_set_justify(hint, 2);
     HINT.set(hint);
     gtk_box_pack_start(group, hint, 0, 0, 0);
+    let host = gtk_label_new(c"".as_ptr());
+    gtk_widget_set_name(host, c"host".as_ptr());
+    HOST.set(host);
+    gtk_box_pack_start(group, host, 0, 0, 0);
     let row = gtk_box_new(0, 8);
     gtk_widget_set_name(row, c"links".as_ptr());
     gtk_widget_set_halign(row, 3);
@@ -1023,6 +1037,8 @@ pub unsafe fn error_page(group: P) {
         .enumerate()
     {
         let b = gtk_button_new_with_label(c(label).as_ptr());
+        // The safe choice is the bright one.
+        gtk_widget_set_name(b, if i == 1 { c"other" } else { c"main" }.as_ptr());
         on(b, "clicked", choose as P, i);
         gtk_box_pack_start(row, b, 0, 0, 0);
         buttons[n] = b;
@@ -1046,6 +1062,10 @@ pub unsafe fn show(t: &Tab, links: P) -> Option<&'static str> {
     gtk_label_set_text(HINT.get(), c(hint).as_ptr());
     let warn = t.error == Some(rules::INSECURE);
     let [again, back, go] = BUTTONS.get();
+    gtk_label_set_text(HOST.get(), c(&rules::hostname(&t.url)).as_ptr());
+    for w in [HOST.get(), LOGO.get()] {
+        gtk_widget_set_visible(w, t.error.is_some() as i32);
+    }
     gtk_widget_set_visible(HINT.get(), t.error.is_some() as i32);
     gtk_widget_set_visible(again, (t.error.is_some() && !warn) as i32);
     gtk_widget_set_visible(back, warn as i32);

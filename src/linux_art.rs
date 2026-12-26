@@ -59,8 +59,14 @@ pub unsafe fn icon(name: &str) -> P {
     image(18, 18, &format!(r#"<path d="{path}" fill="{fill}" stroke="{colour}" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>"#))
 }
 pub unsafe fn mark() -> P {
-    image(18, 18, r##"<path fill="#c298ff" d="M0 3h4l5 13H5z"/><path fill="#9456ff" d="M10 3h4L9 16H5z"/><circle cx="13.5" cy="3" r="2" fill="none" stroke="#f8f7ff" stroke-width="1.2"/>"##)
+    image(18, 18, MARK)
 }
+pub unsafe fn logo(size: u32) -> P {
+    let part = f64::from(size) / 18.0;
+    image(size, size, &format!(r#"<g transform="scale({part})">{MARK}</g>"#))
+}
+// The ViewZero logo.
+const MARK: &str = r##"<path fill="#c298ff" d="M0 3h4l5 13H5z"/><path fill="#9456ff" d="M10 3h4L9 16H5z"/><circle cx="13.5" cy="3" r="2" fill="none" stroke="#f8f7ff" stroke-width="1.2"/>"##;
 pub unsafe fn google() -> P {
     image(20, 20, r##"<g fill="none" stroke-width="4"><path stroke="#ea4335" d="M3.1 6A8 8 0 0 1 15.4 4.1"/><path stroke="#fbbc05" d="M3.1 14A8 8 0 0 1 3.1 6"/><path stroke="#34a853" d="M16 15.700A8 8 0 0 1 3.1 14"/><path stroke="#4285f4" d="M10 10h8A8 8 0 0 1 16 15.700"/></g>"##)
 }

@@ -25,6 +25,7 @@ extern "C" {
     fn gtk_main_quit();
     fn gtk_window_new(kind: i32) -> P;
     fn gtk_overlay_new() -> P;
+    fn gtk_widget_queue_draw(w: P);
     #[link_name = "gtk_container_set_border_width"]
     fn gtk_container_set_border_width_raw(c: P, n: u32);
     fn gtk_overlay_add_overlay(o: P, w: P);
@@ -103,6 +104,7 @@ extern "C" {
     fn g_get_user_cache_dir() -> Str;
     fn g_get_user_data_dir() -> Str;
     fn g_free(p: P);
+    fn g_timeout_add(ms: u32, f: unsafe extern "C" fn(P) -> i32, data: P) -> u32;
     fn g_timeout_add_seconds(s: u32, f: unsafe extern "C" fn(P) -> i32, data: P) -> u32;
     fn g_idle_add(f: unsafe extern "C" fn(P) -> i32, data: P) -> u32;
     fn g_date_time_new_now_local() -> P;
@@ -251,6 +253,9 @@ thread_local! {
     static STATUS:Cell<P>=const{Cell::new(NIL)};
     static CLOCK:Cell<[P;2]>=const{Cell::new([NIL;2])};
     static LAUNCH:Cell<P>=const{Cell::new(NIL)};
+    static CUSTOM: Cell<P> = const { Cell::new(NIL) };
+    // The start page shows why a page did not open.
+    static FAILED: Cell<bool> = const { Cell::new(false) };
     static MARKMENU:Cell<P>=const{Cell::new(NIL)};
     static TABS:Cell<P>=const{Cell::new(NIL)};
     static SIDE:Cell<P>=const{Cell::new(NIL)};
@@ -740,7 +745,7 @@ pub fn render(b: &Browser, update: bool) {
         tabs::draw(b);
         let t = b.current();
         if update {
-            gtk_entry_set_text(EDIT.get(), c(&t.url).as_ptr());
+            suggest::put(EDIT.get(), &t.url);
         }
         gtk_widget_set_visible(HOME.get(), (t.view.is_none() || t.error.is_some()) as i32);
         let message = if let Some(e) = extra::show(t, LINKBAR.get()) {
@@ -753,6 +758,13 @@ pub fn render(b: &Browser, update: bool) {
             "V⁰   ViewZero"
         };
         gtk_label_set_text(STATUS.get(), c(message).as_ptr());
+        let failed = t.error.is_some();
+        gtk_widget_set_name(STATUS.get(), if failed { c"headline" } else { c"mark" }.as_ptr());
+        gtk_widget_set_name(HOME.get(), if failed { c"failed" } else { c"home" }.as_ptr());
+        gtk_widget_set_valign(LAUNCH.get(), if failed { 3 } else { 1 });
+        gtk_widget_set_visible(CUSTOM.get(), !failed as i32);
+        FAILED.set(failed);
+        place(NIL, NIL, NIL);
         // The plain home screen shows the clock and search, as on Windows.
         gtk_widget_set_visible(STATUS.get(), (message != "V⁰   ViewZero") as i32);
         let title = format!(
@@ -815,7 +827,7 @@ unsafe fn icon_button(icon: &str, tip: &str) -> P {
 unsafe extern "C" fn place(_: P, _: P, _: P) -> i32 {
     // The search box sits at the same height as on Windows: about a third down the window.
     let top = gtk_widget_get_allocated_height(WIN.get()) * 34 / 100 - sc(248);
-    gtk_widget_set_margin_top_raw(LAUNCH.get(), top.max(sc(10)));
+    gtk_widget_set_margin_top_raw(LAUNCH.get(), if FAILED.get() { 0 } else { top.max(sc(10)) });
     0
 }
 unsafe fn now(format: &str) -> String {
@@ -844,7 +856,11 @@ unsafe extern "C" fn enter(w: P, _: P) {
         focus();
         torrent::offer(typed.trim());
     } else {
-        dispatch(Event::Input(typed))
+        dispatch(Event::Input(typed));
+        // The keyboard goes on to the page, as on Windows.
+        if let Some(view) = extra::front_view() {
+            gtk_widget_grab_focus(view);
+        }
     }
 }
 // As on Windows, a running download is not stopped without asking.
@@ -967,10 +983,16 @@ unsafe extern "C" fn show_downloads(_: P, _: P) {
 thread_local! {
     static TOAST: Cell<(P, usize)> = const { Cell::new((NIL, 0)) };
 }
+unsafe extern "C" fn redraw(_: P) -> i32 {
+    gtk_widget_queue_draw(WIN.get());
+    0
+}
 unsafe extern "C" fn end_toast(id: P) -> i32 {
     let (label, latest) = TOAST.get();
     if id as usize == latest && !label.is_null() {
         gtk_widget_destroy(label);
+        // The page has to draw the place under the notice again.
+        g_timeout_add(30, redraw, NIL);
         TOAST.set((NIL, latest));
     }
     0
@@ -1087,6 +1109,8 @@ pub fn run() {
     popover#panel separator { background-color:#302c3e; min-height:1px; }
     #home { background-image:url('file:///usr/share/viewzero/dusk.jpg');background-size:cover;background-position:center; }
     #home box { background-color:transparent; }
+    #failed { background-color:#100f16; } #failed box { background-color:transparent; } #headline { font-size:26px; font-weight:600; } #failed #hint { color:#bab4cb; font-size:15px; } #failed #host { color:#af86ff; font-size:13px; }
+    #failed #main, #failed #other { min-width:160px; min-height:40px; border:none; border-radius:20px; font-size:15px; font-weight:600; margin-top:12px; } #failed #main { background-color:#8556f0; } #failed #main:hover { background-color:#af86ff; } #failed #other { background-color:#302c3e; } #failed #other:hover { background-color:#4a4260; }
     #clearround { background-color:transparent; } #clearround decoration { box-shadow:none; border:none; background:none; }
     #clear { background-color:#14121b; border:1px solid #484057; padding:20px; } #clearround #clear { border-radius:16px; }
     #clear box, #clear label { background-color:transparent; } #clear #site { font-size:14px; font-weight:600; } #clear #detail { color:#bab5c9; font-size:12px; }
@@ -1241,6 +1265,7 @@ pub fn run() {
         gtk_widget_set_halign(group, 3);
         LAUNCH.set(group);
         gtk_box_pack_start(home, group, 1, 1, 0);
+        extra::error_mark(group);
         let mark = gtk_label_new(c"ViewZero".as_ptr());
         STATUS.set(mark);
         gtk_widget_set_name(mark, c"mark".as_ptr());
@@ -1307,6 +1332,7 @@ pub fn run() {
         gtk_widget_set_halign(custom, 2);
         on(custom, "clicked", customize as P, 0);
         gtk_box_pack_end(home, custom, 0, 0, 18);
+        CUSTOM.set(custom);
         on(win, "configure-event", place as P, 0);
         // ViewZero opens maximized, as on Windows since 0.5.3.
         gtk_window_maximize(win);
