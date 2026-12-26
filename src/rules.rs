@@ -57,7 +57,7 @@ pub fn tab_under(
         && owner(&from) != owner(&to)
 }
 // Windows where people sign in or pay. Pages inside other pages open these for good reasons.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 const SIGN_IN: [&str; 9] = [
     "accounts.google.com",
     "appleid.apple.com",
@@ -70,7 +70,7 @@ const SIGN_IN: [&str; 9] = [
     "id.twitch.tv",
 ];
 // A new window that belongs neither to the page nor to the frame that asks for it.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub fn stranger(page: &str, frame: &str, to: &str) -> bool {
     let (page, frame, to) = (hostname(page), hostname(frame), hostname(to));
     !page.is_empty()
@@ -81,10 +81,47 @@ pub fn stranger(page: &str, frame: &str, to: &str) -> bool {
         && !SIGN_IN.contains(&to.as_str())
 }
 // The link under the mouse leads to the site that is about to open.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub fn same_site(a: &str, b: &str) -> bool {
     let (a, b) = (hostname(a), hostname(b));
     !a.is_empty() && owner(&a) == owner(&b)
+}
+// The person's last click, as Linux reports it. Windows asks its web engine instead.
+#[cfg(any(target_os = "linux", test))]
+pub struct Click {
+    pub top: bool,
+    // An empty frame has no address of its own.
+    pub empty: bool,
+    pub frame: String,
+    // It was on something that can be clicked.
+    pub useful: bool,
+    pub link: String,
+}
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, PartialEq)]
+pub enum NewTab {
+    Open,
+    // An empty tab after a doubtful click. Its first address decides.
+    Watch,
+    Block,
+}
+// The same decision as on Windows. Without a recent click nothing is known, so the tab opens.
+#[cfg(any(target_os = "linux", test))]
+pub fn new_tab(page: &str, click: Option<&Click>, to: &str) -> NewTab {
+    let Some(click) = click else { return NewTab::Open };
+    let mine = if click.top { click.useful } else { !click.empty && same_site(&click.frame, page) };
+    if mine {
+        return NewTab::Open;
+    }
+    if to.is_empty() || to == "about:blank" {
+        return NewTab::Watch;
+    }
+    let frame = if click.empty { page } else { &click.frame };
+    if !stranger(page, frame, to) || same_site(&click.link, to) {
+        NewTab::Open
+    } else {
+        NewTab::Block
+    }
 }
 // An ad trick: a click opens a copy of the page it was made on, and the link is never followed.
 #[cfg(any(windows, test))]
@@ -238,6 +275,22 @@ mod tests {
         assert!(copy_of("https://a.b/list/1/", "https://a.b/list/1#x"));
         assert!(!copy_of("https://a.b/list/1", "https://a.b/list/2"));
         assert!(!copy_of("", ""));
+    }
+    #[test]
+    fn borrowed_clicks() {
+        let page = "https://movies.site.eu/watch";
+        let click = |top, useful, frame: &str, link: &str| Click { top, empty: false, frame: frame.into(), useful, link: link.into() };
+        let ad = "https://ads.advert.cfd/x";
+        let player = click(false, true, "https://player.stream.to/tv/1", "");
+        assert_eq!(new_tab(page, Some(&player), ad), NewTab::Block);
+        assert_eq!(new_tab(page, Some(&player), "about:blank"), NewTab::Watch);
+        assert_eq!(new_tab(page, Some(&player), "https://accounts.google.com/o/oauth2"), NewTab::Open);
+        assert_eq!(new_tab(page, Some(&player), "https://www.stream.to/help"), NewTab::Open);
+        let linked = click(false, true, "https://player.stream.to/tv/1", "https://shop.other.com/item");
+        assert_eq!(new_tab(page, Some(&linked), "https://shop.other.com/item"), NewTab::Open);
+        assert_eq!(new_tab(page, Some(&click(true, false, page, "")), ad), NewTab::Block);
+        assert_eq!(new_tab(page, Some(&click(true, true, page, "")), ad), NewTab::Open);
+        assert_eq!(new_tab(page, None, ad), NewTab::Open);
     }
     #[test]
     fn embedded_player() {

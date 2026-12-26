@@ -2,6 +2,7 @@
 // screenshots and recording. Everything runs on the GTK thread.
 use super::*;
 use crate::rules::{self, Guard, Openers, Step};
+use std::time::Instant;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -128,6 +129,9 @@ const IDLE_MINUTES: u64 = 30;
 
 pub struct Popup {
     pub url: String,
+    // The page that opened it, so the new tab is placed beside that one.
+    pub opener: u64,
+    pub behind: bool,
     view: P,
 }
 struct Recorder {
@@ -140,6 +144,10 @@ struct Recorder {
 thread_local! {
     pub static GUARD: RefCell<Guard> = RefCell::default();
     pub static OPENERS: RefCell<Openers> = RefCell::default();
+    // The last click in the pages of each content manager, and when it was.
+    static CLICKS: RefCell<HashMap<usize, (Instant, rules::Click)>> = RefCell::default();
+    // Empty tabs from a doubtful click: the page and the frame behind them.
+    static DOUBT: RefCell<HashMap<usize, (Instant, String, String)>> = RefCell::default();
     static POPUPS: RefCell<Vec<(u64, P)>> = const { RefCell::new(vec![]) };
     static ANSWERS: RefCell<HashMap<(String, String), bool>> = RefCell::default();
     static ASKING: RefCell<Vec<(P, P, String)>> = const { RefCell::new(vec![]) };
@@ -157,12 +165,13 @@ thread_local! {
     static JOB: RefCell<Option<Recorder>> = const { RefCell::new(None) };
 }
 pub unsafe fn alert(s: &str) {
-    let d = gtk_message_dialog_new(WIN.get(), 3, 0, 1, c("%s").as_ptr(), c(s).as_ptr());
-    gtk_dialog_run(d);
-    gtk_widget_destroy(d);
+    ask::tell(s);
 }
 fn page() -> P {
     CURRENT.get()
+}
+pub fn front_view() -> Option<P> {
+    Some(page()).filter(|w| !w.is_null())
 }
 
 // ---- Popups
@@ -176,18 +185,60 @@ pub fn take_popup(id: u64) -> Option<P> {
             .map(|i| q.swap_remove(i).1)
     })
 }
-unsafe extern "C" fn open_popup(w: P, action: P, _: P) -> P {
+unsafe extern "C" fn open_popup(w: P, action: P, id: P) -> P {
     let url = string(webkit_uri_request_get_uri(webkit_navigation_action_get_request(action)));
     let blank = url.is_empty() || url == "about:blank";
     if webkit_navigation_action_is_user_gesture(action) == 0 || !(allowed(&url) || blank) {
         return NIL;
     }
+    let from = string(webkit_web_view_get_uri(w));
+    let manager = webkit_web_view_get_user_content_manager(w) as usize;
+    let (verdict, frame) = CLICKS.with_borrow(|all| {
+        let click = all.get(&manager).filter(|(at, _)| panels::blocking() && at.elapsed().as_secs() < 6).map(|c| &c.1);
+        let frame = click.filter(|c| !c.empty).map_or_else(|| from.clone(), |c| c.frame.clone());
+        (rules::new_tab(&from, click, &url), frame)
+    });
+    if verdict == rules::NewTab::Block {
+        panels::note(w, &url);
+        return NIL;
+    }
     // A related view keeps the link to the page that opened it. Sign-in windows need it.
     let view = webkit_web_view_new_with_related_view(w);
-    let from = string(webkit_web_view_get_uri(w));
+    if verdict == rules::NewTab::Watch {
+        DOUBT.with_borrow_mut(|d| d.insert(view as usize, (Instant::now(), from.clone(), frame)));
+    }
     OPENERS.with_borrow_mut(|o| o.opened(w as usize, from));
-    dispatch(Event::Popup(Popup { url, view }));
+    dispatch(Event::Popup(Popup { url, opener: id as u64, behind: false, view }));
     view
+}
+unsafe extern "C" fn close_later(id: P) -> i32 {
+    dispatch(Event::CloseId(id as u64));
+    0
+}
+// The first address of an empty tab from a doubtful click. True when the tab has to close.
+pub unsafe fn doubtful(w: P, id: u64, url: &str) -> bool {
+    if !allowed(url) {
+        return false;
+    }
+    let Some((at, page, frame)) = DOUBT.with_borrow_mut(|d| d.remove(&(w as usize))) else { return false };
+    if at.elapsed().as_secs() >= 10 || !panels::blocking() || !rules::stranger(&page, &frame, url) {
+        return false;
+    }
+    panels::note(w, url);
+    // Closed a moment later: the view is still busy with this navigation.
+    g_idle_add(close_later, id as usize as P);
+    true
+}
+// A report from linux_clicks.js.
+pub unsafe fn page_click(manager: P, report: &str) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(report) else { return };
+    let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
+    let flag = |key: &str| v[key].as_bool().unwrap_or_default();
+    let click = rules::Click { top: flag("top"), empty: flag("empty"), frame: text("frame"), useful: flag("useful"), link: text("link") };
+    CLICKS.with_borrow_mut(|all| all.insert(manager as usize, (Instant::now(), click)));
+}
+unsafe extern "C" fn playing(w: P, _: P, id: P) {
+    dispatch(Event::Playing(id as u64, webkit_web_view_is_playing_audio(w) != 0));
 }
 unsafe extern "C" fn closed(_: P, id: P) {
     dispatch(Event::CloseId(id as u64));
@@ -202,6 +253,9 @@ pub unsafe fn redirect(w: P, id: u64, url: &str) -> bool {
     if OPENERS.with_borrow(|o| o.advert(w as usize, false, url)) {
         webkit_web_view_stop_loading(w);
         return true;
+    }
+    if !vault::page::pref("secure", true) {
+        return false;
     }
     match GUARD.with_borrow_mut(|g| g.check(id, url)) {
         Step::Load => false,
@@ -223,6 +277,13 @@ unsafe extern "C" fn loading(w: P, stage: i32, id: P) {
         let url = string(webkit_web_view_get_uri(w));
         if allowed(&url) {
             dispatch(Event::Source(id as u64, url));
+        }
+    }
+    // Stage 3 is "finished".
+    if stage == 3 && !private() {
+        let url = string(webkit_web_view_get_uri(w));
+        if allowed(&url) {
+            vault::page::visited(&url, &string(webkit_web_view_get_title(w)));
         }
     }
     // Stages 0 and 1 are "started" and "redirected". Only the page itself reports them,
@@ -262,7 +323,14 @@ unsafe extern "C" fn crashed(_: P, _: i32, id: P) {
     dispatch(Event::Crashed(id as u64));
 }
 unsafe extern "C" fn titled(w: P, _: P, id: P) {
-    dispatch(Event::Title(id as u64, string(webkit_web_view_get_title(w))));
+    let title = string(webkit_web_view_get_title(w));
+    // The title often arrives after the page has finished loading.
+    let url = string(webkit_web_view_get_uri(w));
+    if !private() && !title.is_empty() && allowed(&url) {
+        vault::page::visited(&url, &title);
+        name_bookmark(&url, &title);
+    }
+    dispatch(Event::Title(id as u64, title));
     dispatch(Event::Refresh);
 }
 unsafe extern "C" fn typed(w: P, _: P, _: P) -> i32 {
@@ -281,7 +349,9 @@ pub unsafe fn idle(w: P) -> bool {
         && !TYPED.with_borrow(|t| t.contains(&(w as usize)))
 }
 unsafe extern "C" fn sweep(_: P) -> i32 {
-    dispatch(Event::Sweep(std::time::Duration::from_secs(IDLE_MINUTES * 60)));
+    if vault::page::pref("unload", true) {
+        dispatch(Event::Sweep(std::time::Duration::from_secs(IDLE_MINUTES * 60)));
+    }
     1
 }
 unsafe extern "C" fn choose(_: P, data: P) {
@@ -314,7 +384,50 @@ unsafe extern "C" fn choose(_: P, data: P) {
 }
 
 // ---- Permissions
+#[link(name = "webkit2gtk-4.1")]
+extern "C" {
+    fn webkit_web_inspector_attach(i: P);
+    fn webkit_web_inspector_detach(i: P);
+    fn webkit_web_inspector_get_web_view(i: P) -> P;
+    fn gtk_container_remove(c: P, w: P);
+    fn gtk_widget_get_parent(w: P) -> P;
+}
+thread_local! {
+    static DOCKED: Cell<P> = const { Cell::new(NIL) };
+}
+// WebKitGTK only docks at the bottom by itself, so the view is placed beside the page here.
+unsafe extern "C" fn dock(inspector: P, _: P) -> i32 {
+    if !vault::page::pref("tools_side", true) {
+        return 0;
+    }
+    undock(NIL, NIL);
+    let view = webkit_web_inspector_get_web_view(inspector);
+    if view.is_null() {
+        return 0;
+    }
+    gtk_widget_set_size_request(view, 440, -1);
+    // Held so that it outlives its removal.
+    g_object_ref(view);
+    gtk_box_pack_end(gtk_widget_get_parent(SIDE.get()), view, 0, 0, 0);
+    gtk_widget_show(view);
+    DOCKED.set(view);
+    1
+}
+unsafe extern "C" fn undock(_: P, _: P) {
+    let view = DOCKED.replace(NIL);
+    if !view.is_null() {
+        let parent = gtk_widget_get_parent(view);
+        if !parent.is_null() {
+            gtk_container_remove(parent, view);
+        }
+        g_object_unref(view);
+    }
+}
 unsafe extern "C" fn permission(w: P, r: P, _: P) -> i32 {
+    if !vault::page::pref("ask", true) {
+        webkit_permission_request_deny(r);
+        return 1;
+    }
     let mut what = vec![];
     if g_type_check_instance_is_a(r, webkit_geolocation_permission_request_get_type()) != 0 {
         what.push("know your location");
@@ -341,10 +454,15 @@ unsafe extern "C" fn ask(_: P) -> i32 {
         let allow = w == page()
             && rules::origin(&string(webkit_web_view_get_uri(w))).is_some_and(|site| {
                 let key = (site.clone(), what.clone());
-                let known = ANSWERS.with_borrow(|a| a.get(&key).copied());
+                // A private window keeps its answers in memory only.
+                let known = if private() { ANSWERS.with_borrow(|a| a.get(&key).copied()) } else { vault::page::answer(&key.0, &key.1) };
                 known.unwrap_or_else(|| {
-                    let yes = confirm(&format!("Allow {site} to {what}?\n\nViewZero remembers your answer until this window closes."));
-                    ANSWERS.with_borrow_mut(|a| a.insert(key, yes));
+                    let yes = ask::ask(&format!("Allow {site} to {what}?\n\nViewZero remembers your answer. Change it in Privacy, under Site permissions."), "Allow", "Block", Kind::Careful);
+                    if private() {
+                        ANSWERS.with_borrow_mut(|a| a.insert(key, yes));
+                    } else {
+                        vault::page::keep_answer(&key.0, &key.1, yes);
+                    }
                     yes
                 })
             });
@@ -357,6 +475,14 @@ unsafe extern "C" fn ask(_: P) -> i32 {
         g_object_unref(w);
     }
     0
+}
+
+pub unsafe fn no_article() {
+    toast("There is no article on this page to read");
+}
+
+pub unsafe fn clicked(action: P) -> bool {
+    webkit_navigation_action_is_user_gesture(action) != 0
 }
 
 // ---- Right-click menu
@@ -400,7 +526,11 @@ pub unsafe fn tool(i: usize) {
     }
     let w = page();
     if w.is_null() {
-        alert("Open a page first.");
+        alert(match i {
+            1 => "Open a page to take a screenshot.",
+            2 => "Open a page to record it.",
+            _ => "Open a page first.",
+        });
         return;
     }
     match i {
@@ -409,6 +539,7 @@ pub unsafe fn tool(i: usize) {
             if !private() && allowed(&url) && rules::bookmark(&bookmark_file(), &url).is_err() {
                 alert("The bookmark could not be saved.");
             }
+            name_bookmark(&url, &string(webkit_web_view_get_title(w)));
             MARKS_DIRTY.set(true);
             dispatch(Event::Refresh);
         }
@@ -420,7 +551,15 @@ pub unsafe fn tool(i: usize) {
                 webkit_web_resource_get_data(r, NIL, source_ready, NIL);
             }
         }
-        _ => webkit_web_inspector_show(webkit_web_view_get_inspector(w)),
+        _ => {
+            let inspector = webkit_web_view_get_inspector(w);
+            webkit_web_inspector_show(inspector);
+            if vault::page::pref("tools_side", true) {
+                webkit_web_inspector_attach(inspector);
+            } else {
+                webkit_web_inspector_detach(inspector);
+            }
+        }
     }
 }
 unsafe extern "C" fn source_ready(r: P, res: P, _: P) {
@@ -451,9 +590,7 @@ unsafe extern "C" fn source_ready(r: P, res: P, _: P) {
 
 // ---- Bookmarks
 thread_local! {
-    static MARKS: Cell<P> = const { Cell::new(NIL) };
     static MARKS_DIRTY: Cell<bool> = const { Cell::new(true) };
-    static MARKS_BUSY: Cell<bool> = const { Cell::new(false) };
 }
 fn bookmark_file() -> PathBuf {
     PathBuf::from(unsafe { string(g_get_user_data_dir()) }).join("viewzero/bookmarks.txt")
@@ -462,27 +599,92 @@ unsafe fn show_bookmarks() {
     if !MARKS_DIRTY.replace(false) {
         return;
     }
-    MARKS_BUSY.set(true);
-    gtk_combo_box_text_remove_all(MARKS.get());
-    gtk_combo_box_text_append_text(MARKS.get(), c"Bookmarks".as_ptr());
-    for url in rules::bookmarks(&bookmark_file()) {
-        let short: String = url.chars().take(48).collect();
-        gtk_combo_box_text_append_text(MARKS.get(), c(&short).as_ptr());
-    }
-    gtk_combo_box_set_active(MARKS.get(), 0);
-    MARKS_BUSY.set(false);
-}
-unsafe extern "C" fn open_bookmark(w: P, _: P) {
-    let n = gtk_combo_box_get_active(w);
-    if n < 1 || MARKS_BUSY.get() {
+    let menu = MARKMENU.get();
+    if menu.is_null() {
         return;
     }
-    MARKS_BUSY.set(true);
-    gtk_combo_box_set_active(w, 0);
-    MARKS_BUSY.set(false);
-    if let Some(url) = rules::bookmarks(&bookmark_file()).get(n as usize - 1) {
+    gtk_container_foreach(menu, remove, NIL);
+    for (n, url) in rules::bookmarks(&bookmark_file()).iter().enumerate() {
+        let short: String = url.chars().take(48).collect();
+        let item = gtk_menu_item_new_with_label(c(&short).as_ptr());
+        on(item, "activate", open_bookmark as P, n);
+        gtk_menu_shell_append(menu, item);
+    }
+    gtk_widget_show_all(menu);
+}
+unsafe extern "C" fn open_bookmark(_: P, n: P) {
+    if let Some(url) = rules::bookmarks(&bookmark_file()).get(n as usize) {
         dispatch(Event::Input(url.clone()));
     }
+}
+
+// Page titles of bookmarks, in a file of their own so the bookmark list keeps its format.
+fn title_file() -> PathBuf {
+    bookmark_file().with_file_name("bookmark-titles.txt")
+}
+pub fn bookmark_title(url: &str) -> String {
+    let all = std::fs::read_to_string(title_file()).unwrap_or_default();
+    all.lines().filter_map(|l| l.split_once('\t')).find(|l| l.0 == url).map(|l| l.1.into()).unwrap_or_default()
+}
+// Remembers the title when the page is bookmarked, and forgets those of removed bookmarks.
+fn name_bookmark(url: &str, title: &str) {
+    let marks = rules::bookmarks(&bookmark_file());
+    let title: String = title.chars().filter(|c| !c.is_control()).take(120).collect();
+    if title.is_empty() || !marks.iter().any(|m| m == url) || bookmark_title(url) == title {
+        return;
+    }
+    let old = std::fs::read_to_string(title_file()).unwrap_or_default();
+    let mut lines: Vec<&str> = old
+        .lines()
+        .filter(|l| l.split_once('\t').is_some_and(|l| l.0 != url && marks.iter().any(|m| m == l.0)))
+        .collect();
+    let new = format!("{url}\t{title}");
+    lines.push(&new);
+    let _ = std::fs::write(title_file(), lines.join("\n") + "\n");
+}
+pub unsafe fn bookmarks_changed() {
+    MARKS_DIRTY.set(true);
+    dispatch(Event::Refresh);
+}
+
+// ---- The star and key in the address bar
+thread_local! {
+    static STAR: Cell<P> = const { Cell::new(NIL) };
+    static LIT: Cell<Option<bool>> = const { Cell::new(None) };
+    static KEY: Cell<P> = const { Cell::new(NIL) };
+}
+unsafe fn small(tip: &str) -> P {
+    let w = gtk_button_new();
+    gtk_widget_set_name(w, c"flat".as_ptr());
+    gtk_widget_set_tooltip_text(w, c(tip).as_ptr());
+    gtk_widget_set_valign(w, 3);
+    // Only shown where it applies.
+    gtk_widget_set_no_show_all(w, 1);
+    w
+}
+pub unsafe fn address_buttons(address: P) {
+    let star = small("Bookmark this page (Ctrl+D)");
+    STAR.set(star);
+    on(star, "clicked", pressed as P, 0);
+    gtk_box_pack_start(address, star, 0, 0, 0);
+    let key = small("Passwords for this site");
+    KEY.set(key);
+    let image = art::icon("key");
+    gtk_widget_set_visible(image, 1);
+    gtk_button_set_image(key, image);
+    on(key, "clicked", vault::page::toggle as P, 2);
+    gtk_box_pack_start(address, key, 0, 0, 0);
+}
+pub unsafe fn mark_address(url: &str, home: bool) {
+    let page = !home && allowed(url);
+    let saved = page && rules::bookmarks(&bookmark_file()).iter().any(|m| m == url);
+    if LIT.replace(Some(saved)) != Some(saved) {
+        let image = art::icon(if saved { "starred" } else { "star" });
+        gtk_widget_set_visible(image, 1);
+        gtk_button_set_image(STAR.get(), image);
+    }
+    gtk_widget_set_visible(STAR.get(), (page && !private()) as i32);
+    gtk_widget_set_visible(KEY.get(), (!home && !private() && vault::key()) as i32);
 }
 
 // ---- Full screen
@@ -548,7 +750,7 @@ unsafe extern "C" fn shot(w: P, res: P, _: P) {
         path.filter(|_| ok)
     });
     match saved {
-        Some(p) => alert(&format!("Screenshot saved:\n{}", p.display())),
+        Some(_) => toast("Screenshot saved in Pictures/ViewZero"),
         None => alert("Could not save the screenshot."),
     }
 }
@@ -596,7 +798,7 @@ unsafe fn record() {
         if !line.is_null() {
             gst_object_unref(line);
         }
-        alert("Recording could not start. Install gstreamer1.0-plugins-base and gstreamer1.0-plugins-good, then try again.");
+        alert("Recording could not start. Install the packages gstreamer1.0-plugins-base, -good and -bad, then try again.");
         return;
     }
     let file = gst_bin_get_by_name(line, c"file".as_ptr());
@@ -621,12 +823,8 @@ unsafe fn record() {
         size: (w, h),
         waiting: false,
     }));
-    gtk_button_set_label(RECORD.get(), c"Stop recording".as_ptr());
+    record_look(true);
     g_timeout_add(1000 / FPS, tick, NIL);
-}
-#[link(name = "gtk-3")]
-extern "C" {
-    fn gtk_button_set_label(b: P, s: Str);
 }
 unsafe extern "C" fn tick(_: P) -> i32 {
     let w = page();
@@ -705,11 +903,23 @@ unsafe fn finalize() -> Option<(PathBuf, bool)> {
     gst_object_unref(r.line);
     Some((r.path, ok))
 }
+// A red stop square while recording, as on Windows.
+unsafe fn record_look(recording: bool) {
+    let button = RECORD.get();
+    let (icon, name, tip) = if recording {
+        (art::image(18, 18, r##"<rect x="4" y="4" width="10" height="10" fill="none" stroke="#ffffff" stroke-width="1.4"/>"##), c"recording", c"Stop recording")
+    } else {
+        (art::icon("video"), c"flat", c"Record")
+    };
+    gtk_button_set_image(button, icon);
+    gtk_widget_set_name(button, name.as_ptr());
+    gtk_widget_set_tooltip_text(button, tip.as_ptr());
+}
 unsafe fn finish() {
     let Some((path, ok)) = finalize() else { return };
-    gtk_button_set_label(RECORD.get(), c"Record".as_ptr());
+    record_look(false);
     if ok {
-        alert(&format!("Recording saved, without sound:\n{}", path.display()));
+        toast("Recording saved without sound in Videos/ViewZero");
     } else {
         let _ = std::fs::remove_file(&path);
         alert("The recording could not be saved.");
@@ -725,7 +935,8 @@ pub unsafe fn install(w: P, id: u64) {
     webkit_settings_set_enable_developer_extras(s, 1);
     webkit_settings_set_enable_media_stream(s, 1);
     let n = id as usize;
-    on(w, "create", open_popup as P, 0);
+    on(w, "create", open_popup as P, n);
+    on(w, "notify::is-playing-audio", playing as P, n);
     on(w, "close", closed as P, n);
     on(w, "load-changed", loading as P, n);
     on(w, "load-failed", failed as P, n);
@@ -733,6 +944,10 @@ pub unsafe fn install(w: P, id: u64) {
     on(w, "web-process-terminated", crashed as P, n);
     on(w, "notify::title", titled as P, n);
     on(w, "permission-request", permission as P, 0);
+    let inspector = webkit_web_view_get_inspector(w);
+    on(inspector, "attach", dock as P, 0);
+    on(inspector, "closed", undock as P, 0);
+    on(inspector, "detach", undock as P, 0);
     on(w, "context-menu", context_menu as P, 0);
     on(w, "key-press-event", typed as P, 0);
     on(w, "enter-fullscreen", page_full as P, 1);
@@ -740,14 +955,10 @@ pub unsafe fn install(w: P, id: u64) {
 }
 pub unsafe fn toolbar(tabs: P, bar: P) {
     BARS.set([tabs, bar]);
-    let list = gtk_combo_box_text_new();
-    MARKS.set(list);
-    on(list, "changed", open_bookmark as P, 0);
-    if !private() {
-        gtk_box_pack_start(bar, list, 0, 0, 0);
-    }
-    for (label, i) in [("Screenshot", 1), ("Record", 2)] {
-        let b = gtk_button_new_with_label(c(label).as_ptr());
+    for (icon, label, i) in [("camera", "Screenshot", 1), ("video", "Record", 2)] {
+        let b = icon_button(icon, label);
+        // Shows the icon again beside the "Stop recording" text.
+        g_object_set(b, c"always-show-image".as_ptr(), 1i32, NIL);
         on(b, "clicked", pressed as P, i);
         gtk_box_pack_start(bar, b, 0, 0, 0);
         if i == 2 {

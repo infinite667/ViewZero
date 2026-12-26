@@ -1,12 +1,12 @@
 use crate::platform::{self, View};
 use std::{cell::RefCell, collections::VecDeque};
 use url::Url;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 #[path = "groups.rs"]
 mod groups;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub use groups::{Do, Group, Session};
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 pub struct Group;
 
 pub fn private() -> bool {
@@ -151,10 +151,10 @@ pub enum Event {
     #[cfg(windows)]
     ViewSource(String),
     CloseId(u64),
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     Tabs(Do),
     // A page began or stopped to play sound.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     Playing(u64, bool),
     Sweep(std::time::Duration),
     // Draw again, because a title or bookmark changed.
@@ -254,7 +254,7 @@ impl Browser {
             self.tabs[self.at].hidden = Some(std::time::Instant::now());
             self.at = at;
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         self.unfold();
         let tab = &mut self.tabs[at];
         tab.hidden = None;
@@ -293,7 +293,7 @@ impl Browser {
                 self.at = i;
             }
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "linux"))]
         {
             if front && self.folded(self.at) {
                 self.at = self.beside(true);
@@ -326,6 +326,17 @@ impl Browser {
         match event {
             Event::Start => {
                 focus = true;
+                #[cfg(target_os = "linux")]
+                {
+                    let saved = platform::requested().map_or_else(platform::restore, |u| Session {
+                        tabs: vec![(u, String::new(), false, 0)],
+                        ..Session::default()
+                    });
+                    if !saved.tabs.is_empty() {
+                        self.load(saved);
+                        focus = false;
+                    }
+                }
                 #[cfg(windows)]
                 {
                     let saved = platform::requested().map_or_else(platform::restore, |u| Session {
@@ -405,11 +416,11 @@ impl Browser {
                     focus = true;
                 }
                 Select(n) => self.activate(n),
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 Next | Previous => self.activate(self.beside(matches!(cmd, Next))),
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "linux")))]
                 Next => self.activate((self.at + 1) % self.tabs.len()),
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "linux")))]
                 Previous => self.activate((self.at + self.tabs.len() - 1) % self.tabs.len()),
                 Link(i) => {
                     if let Some((_, url)) = LINKS.get(i) {
@@ -456,7 +467,7 @@ impl Browser {
                     // Until its site answers, this is a blank page that its opener can write into.
                     t.url = "about:blank".into();
                 }
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 if t.muted {
                     v.sound(true);
                 }
@@ -517,7 +528,7 @@ impl Browser {
                     popup: true,
                     ..Tab::blank()
                 };
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "linux"))]
                 {
                     // Beside the page that opened it, behind the others from that page.
                     let from = self.tabs.iter().position(|t| t.generation == p.opener).unwrap_or(self.at);
@@ -540,7 +551,7 @@ impl Browser {
                         self.activate(self.place(key).unwrap_or(self.at));
                     }
                 }
-                #[cfg(not(windows))]
+                #[cfg(not(any(windows, target_os = "linux")))]
                 {
                     tab.opener = 0;
                     self.tabs.push(tab);
@@ -626,7 +637,7 @@ impl Browser {
                     return;
                 }
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Event::Tabs(what) => {
                 let front = self.current().key;
                 let add = matches!(what, Do::Add(_));
@@ -637,7 +648,7 @@ impl Browser {
                 update = self.current().key != front;
                 focus = add;
             }
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Event::Playing(id, on) => {
                 let Some(t) = self.tabs.iter_mut().find(|t| t.generation == id) else {
                     return;
@@ -705,7 +716,6 @@ pub fn command(cmd: Command) {
 pub fn session() -> Session {
     STATE.with_borrow(Browser::save)
 }
-#[cfg(windows)]
 pub fn forget_closed() {
     STATE.with_borrow_mut(|b| b.closed.clear());
 }
