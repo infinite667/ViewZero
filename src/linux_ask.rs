@@ -13,7 +13,6 @@ pub enum Kind {
 #[link(name = "gtk-3")]
 extern "C" {
     fn gtk_dialog_new() -> P;
-    fn gtk_entry_set_max_length(entry: P, max: i32);
     fn gtk_dialog_response(d: P, id: i32);
     fn gtk_dialog_get_content_area(d: P) -> P;
     fn gtk_window_set_transient_for(w: P, parent: P);
@@ -137,17 +136,6 @@ pub unsafe fn tell(text: &str) {
 }
 pub unsafe fn ask(text: &str, yes: &str, no: &str, kind: Kind) -> bool {
     run(text, &[yes, no], kind, NIL)
-}
-// Asks for a short name. None when cancelled or left empty.
-pub unsafe fn name(title: &str, now: &str) -> Option<String> {
-    let field = gtk_entry_new();
-    gtk_entry_set_max_length(field, 30);
-    gtk_entry_set_text(field, c(now).as_ptr());
-    if !run(title, &["Save", "Cancel"], Kind::Plain, field) {
-        return None;
-    }
-    let name: String = TYPED.take().chars().filter(|c| !c.is_control()).collect();
-    (!name.trim().is_empty()).then(|| name.trim().to_owned())
 }
 #[cfg(test)]
 mod tests {

@@ -247,7 +247,10 @@ unsafe extern "C" fn act(_: P, code: P) {
     }
     close();
     match code {
-        0 => update::check(true),
+        0 => {
+            vault::page::go("About");
+            update::check(true);
+        }
         1 => command(New),
         2 => command(Reopen),
         3 => command(WindowMode(false)),

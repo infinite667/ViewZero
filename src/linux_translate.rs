@@ -249,11 +249,21 @@ fn gather(folder: &Path, pairs: &[String]) -> Result<Files, &'static str> {
     }
     Ok(out)
 }
-pub unsafe fn remove_languages() {
+// The directions on this PC, with the size of their files.
+pub fn installed() -> Vec<(String, String, u64)> {
+    let mut out: Vec<_> = std::fs::read_dir(data_folder().join("Languages")).into_iter().flatten().flatten().filter_map(|d| {
+        let pair = d.file_name().into_string().ok()?;
+        let (from, to) = pair.split_once('_')?;
+        let size = std::fs::read_dir(d.path()).ok()?.flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum();
+        Some((pair.clone(), format!("{} to {}", name(from), name(to)), size))
+    }).collect();
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
+}
+pub unsafe fn remove_language(pair: &str) {
     drop_engine();
-    let folder = data_folder().join("Languages");
-    if folder.exists() && std::fs::remove_dir_all(folder).is_err() {
-        extra::alert("The languages could not be removed.");
+    if installed().iter().any(|p| p.0 == pair) && std::fs::remove_dir_all(data_folder().join("Languages").join(pair)).is_err() {
+        extra::alert("The language could not be removed.");
     }
 }
 

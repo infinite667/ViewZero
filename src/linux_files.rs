@@ -7,7 +7,7 @@ use vault::store::{put, random, seal, unseal, Key};
 
 use zeroize::Zeroizing;
 const MAGIC: &[u8] = b"VZFILE1\0";
-pub const NAMES: [&str; 9] = ["history.txt", "visits.txt", "bookmarks.txt", "bookmark-titles.txt", "tabs.txt", "downloads.txt", "permissions.txt", "torrents.txt", "torrents_done.txt"];
+pub const NAMES: [&str; 10] = ["logins.txt", "history.txt", "visits.txt", "bookmarks.txt", "bookmark-titles.txt", "tabs.txt", "downloads.txt", "permissions.txt", "torrents.txt", "torrents_done.txt"];
 // None when the keyring did not give the key back. Nothing is written then, so nothing is lost.
 static KEY: OnceLock<Option<Key>> = OnceLock::new();
 

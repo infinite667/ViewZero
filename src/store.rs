@@ -361,7 +361,7 @@ pub fn title(url: &str, title: &str) {
     }
 }
 // Saved pages with the first typed word in the address or the title. The latest come first.
-pub fn matching(typed: &str) -> Vec<suggest::Found> {
+pub fn matching(typed: &str) -> Vec<crate::matching::Found> {
     let Some(word) = typed.split_whitespace().next().filter(|_| !private()) else {
         return vec![];
     };
@@ -371,7 +371,7 @@ pub fn matching(typed: &str) -> Vec<suggest::Found> {
         "SELECT id,dec(value),dec(title),COALESCE(visits,1),kind FROM library WHERE kind IN('history','bookmarks') AND (dec(value) LIKE {like} ESCAPE '\\' OR dec(title) LIKE {like} ESCAPE '\\') ORDER BY id DESC LIMIT 500"
     ))
     .into_iter()
-    .map(|r| suggest::Found {
+    .map(|r| crate::matching::Found {
         bookmark: r[4] == "bookmarks",
         // The × is for history. A bookmark has its own page.
         id: if r[4] == "history" { r[0].parse().unwrap_or(0) } else { 0 },

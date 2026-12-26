@@ -13,7 +13,7 @@ const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const REPO: &str = "infinite667/ViewZero";
 const LARGEST: u64 = 40 * 1024 * 1024;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Release {
     version: String,
     size: u64,
@@ -115,6 +115,14 @@ pub unsafe extern "C" fn whats_new(_: P) -> i32 {
     if versions.is_empty() {
         return 0;
     }
+    show(versions, (old != [0, 0, 0]).then_some(&before));
+    0
+}
+// Every version, when the person asks for it.
+pub unsafe fn news() {
+    show(since(CHANGES, [0, 0, 0], numbers(CURRENT).unwrap_or_default()), None);
+}
+unsafe fn show(versions: Vec<(&str, Vec<(&str, &str)>)>, before: Option<&String>) {
     let (d, body) = notice();
     let head = gtk_box_new(0, 14);
     gtk_box_pack_start(head, art::mark(), 0, 0, 0);
@@ -132,19 +140,18 @@ pub unsafe extern "C" fn whats_new(_: P) -> i32 {
     gtk_widget_set_size_request(scroll, 590, 440);
     gtk_container_add(scroll, list);
     gtk_box_pack_start(body, scroll, 1, 1, 0);
-    if old != [0, 0, 0] {
+    if let Some(before) = before {
         words(body, &format!("Updated from {before} to {CURRENT}"), "muted");
     }
     answer_button(d, "Got it", "primary", YES);
     gtk_widget_show_all(d);
     gtk_dialog_run(d);
     gtk_widget_destroy(d);
-    0
 }
 enum Answer {
-    Found(Release),
+    Found(Release, bool),
     Ready(PathBuf),
-    Say(String),
+    Now(State),
 }
 // Worker threads leave answers here. The GTK thread picks them up.
 static ANSWER: Mutex<Option<Answer>> = Mutex::new(None);
@@ -238,37 +245,103 @@ fn install(package: &Path) -> bool {
 fn answer(a: Answer) {
     *ANSWER.lock().unwrap() = Some(a);
 }
-// "asked" is true when the person chose the menu item, so every result is shown.
+// What the About page says. Asked is true when the person pressed the button there.
+#[derive(Clone)]
+enum State {
+    Unknown,
+    Checking,
+    Latest,
+    Found(Release),
+    Getting(Release),
+    Failed(Option<Release>, String),
+}
+static STATE: Mutex<State> = Mutex::new(State::Unknown);
+fn set(s: State) {
+    *STATE.lock().unwrap() = s;
+}
+// The title, the text, the button and whether that installs.
+pub fn row() -> (String, String, &'static str, bool) {
+    use State::*;
+    let have = format!("You have version {CURRENT}");
+    let size = |r: &Release| format!("{:.1} MB from GitHub", r.size as f64 / 1048576.);
+    match STATE.lock().unwrap().clone() {
+        Unknown => ("ViewZero updates".into(), format!("{have}."), "Check now", false),
+        Checking => ("Looking for updates…".into(), format!("{have}."), "Checking…", false),
+        Latest => ("ViewZero is up to date".into(), format!("Version {CURRENT} is the latest version."), "Check again", false),
+        Found(r) => (format!("ViewZero {} is available", r.version), format!("{have}  •  {}", size(&r)), "Install", true),
+        Getting(r) => (format!("Installing ViewZero {}", r.version), format!("{}. ViewZero closes and opens again.", size(&r)), "Installing…", false),
+        Failed(Some(r), why) => (format!("ViewZero {} was not installed", r.version), format!("{why} {have}."), "Try again", true),
+        Failed(None, why) => ("Could not look for updates".into(), format!("{why} {have}."), "Try again", false),
+    }
+}
+unsafe fn redraw() {
+    if vault::page::showing("About") {
+        vault::page::go("About");
+    }
+}
 pub fn check(asked: bool) {
     if private() || BUSY.swap(true, Ordering::AcqRel) {
         return;
     }
+    set(State::Checking);
+    if asked {
+        unsafe { redraw() };
+    }
     std::thread::spawn(move || {
-        match latest(CURRENT) {
-            Some(Some(r)) => answer(Answer::Found(r)),
-            Some(None) if asked => answer(Answer::Say(format!("Version {CURRENT} is the latest version."))),
-            None if asked => answer(Answer::Say("GitHub could not be reached.".into())),
-            _ => {}
-        }
+        answer(match latest(CURRENT) {
+            Some(Some(r)) => Answer::Found(r, asked),
+            Some(None) => Answer::Now(State::Latest),
+            None => Answer::Now(State::Failed(None, "GitHub could not be reached.".into())),
+        });
         BUSY.store(false, Ordering::Release);
     });
+}
+fn fetch(r: Release) {
+    if BUSY.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    set(State::Getting(r.clone()));
+    let folder = PathBuf::from(unsafe { string(g_get_user_cache_dir()) }).join("viewzero/update");
+    std::thread::spawn(move || {
+        answer(match download(&r, &folder) {
+            Ok(file) if install(&file) => Answer::Ready(file),
+            Ok(_) => Answer::Now(State::Failed(Some(r), "The update was not installed.".into())),
+            Err(why) => Answer::Now(State::Failed(Some(r), why.into())),
+        });
+        BUSY.store(false, Ordering::Release);
+    });
+}
+// The Install button of the About page.
+pub unsafe fn install_found() {
+    let found = match &*STATE.lock().unwrap() {
+        State::Found(r) | State::Failed(Some(r), _) => Some(r.clone()),
+        _ => None,
+    };
+    if let Some(r) = found {
+        if install_question(&r.version, r.size as f64 / 1048576.) {
+            fetch(r);
+        }
+        redraw();
+    }
 }
 pub unsafe extern "C" fn poll(_: P) -> i32 {
     // Take first, so the lock is free while a dialog is open.
     let next = ANSWER.lock().unwrap().take();
     match next {
-        Some(Answer::Say(text)) => extra::alert(&text),
-        Some(Answer::Found(r)) => {
-            if install_question(&r.version, r.size as f64 / 1048576.) && !BUSY.swap(true, Ordering::AcqRel) {
-                let folder = PathBuf::from(string(g_get_user_cache_dir())).join("viewzero/update");
-                std::thread::spawn(move || {
-                    match download(&r, &folder) {
-                        Ok(file) if install(&file) => answer(Answer::Ready(file)),
-                        Ok(_) => answer(Answer::Say("The update was not installed.".into())),
-                        Err(why) => answer(Answer::Say(why.into())),
-                    }
-                    BUSY.store(false, Ordering::Release);
-                });
+        Some(Answer::Now(state)) => {
+            // An installation that failed is said at once, wherever the person is.
+            if let State::Failed(Some(_), why) = &state {
+                extra::alert(why);
+            }
+            set(state);
+            redraw();
+        }
+        Some(Answer::Found(r, asked)) => {
+            set(State::Found(r.clone()));
+            redraw();
+            if !asked && install_question(&r.version, r.size as f64 / 1048576.) {
+                fetch(r);
+                redraw();
             }
         }
         Some(Answer::Ready(file)) => {

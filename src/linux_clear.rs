@@ -75,17 +75,26 @@ fn since(range: usize) -> u64 {
 // When each address was last visited, so that history can be deleted by time.
 pub fn record(url: &str) {
     files::change("visits.txt", |old| {
-        let mut lines: Vec<&str> = old.lines().filter(|l| l.split_once('\t').is_some_and(|v| v.1 != url)).collect();
-        let new = format!("{}\t{url}", seconds());
+        let same = |l: &&str| l.split_once('\t').is_some_and(|v| v.1 == url);
+        let times = old.lines().find(same).map_or(0, times);
+        let mut lines: Vec<&str> = old.lines().filter(|l| !same(l)).collect();
+        let new = format!("{} {}\t{url}", seconds(), times + 1);
         lines.push(&new);
         lines[lines.len().saturating_sub(5000)..].join("\n")
     });
+}
+// How often a page was opened, from its line.
+fn times(line: &str) -> i32 {
+    line.split([' ', '\t']).nth(1).and_then(|n| n.parse().ok()).unwrap_or(1)
+}
+pub fn visits() -> std::collections::HashMap<String, i32> {
+    read("visits.txt").lines().filter_map(|l| Some((l.split_once('\t')?.1.to_owned(), times(l)))).collect()
 }
 fn visited_since(visits: &str, from: u64) -> HashSet<&str> {
     visits
         .lines()
         .filter_map(|l| l.split_once('\t'))
-        .filter(|v| v.0.parse::<u64>().is_ok_and(|t| t >= from))
+        .filter(|v| v.0.split(' ').next().unwrap_or_default().parse::<u64>().is_ok_and(|t| t >= from))
         .map(|v| v.1)
         .collect()
 }
@@ -96,6 +105,11 @@ fn without(history: &str, gone: &HashSet<&str>) -> String {
         .filter(|l| !gone.contains(l.split('\t').next().unwrap_or_default()))
         .map(|l| format!("{l}\n"))
         .collect()
+}
+// Takes one page out of the history.
+pub fn forget_page(url: &str) {
+    files::change("history.txt", |old| without(old, &HashSet::from([url])));
+    files::change("visits.txt", |old| old.lines().filter(|l| l.split_once('\t').is_none_or(|v| v.1 != url)).collect::<Vec<_>>().join("\n"));
 }
 fn forget_history(from: u64) {
     if from == 0 {

@@ -15,18 +15,13 @@ use zeroize::Zeroizing;
 pub mod store;
 #[path = "linux_vault_page.rs"]
 pub mod page;
+#[path = "linux_logins.rs"]
+pub mod logins;
 
 #[link(name = "gtk-3")]
 extern "C" {
-    fn gtk_dialog_new() -> P;
-    fn gtk_dialog_add_button(d: P, text: Str, response: i32) -> P;
-    fn gtk_dialog_get_content_area(d: P) -> P;
-    fn gtk_dialog_set_default_response(d: P, response: i32);
-    fn gtk_window_set_transient_for(w: P, parent: P);
-    fn gtk_window_set_modal(w: P, on: i32);
     fn gtk_widget_get_visible(w: P) -> i32;
     fn gtk_entry_set_visibility(e: P, on: i32);
-    fn gtk_entry_set_activates_default(e: P, on: i32);
     fn gtk_scrolled_window_new(h: P, v: P) -> P;
     fn gtk_label_set_line_wrap(l: P, on: i32);
     fn gtk_label_set_max_width_chars(l: P, n: i32);
@@ -74,8 +69,6 @@ extern "C" {
 }
 
 const WORLD: &str = "ViewZero";
-const CANCEL: i32 = -6;
-const OK: i32 = -5;
 // The Vault closes itself after this many seconds without use.
 const IDLE: u64 = 600;
 const MINIMUM: usize = 10;
@@ -90,13 +83,13 @@ struct Page {
     user: Option<(String, String, Instant)>,
     // The site and kind of the last sign-in form: 2 has a password field, 1 only a name.
     form: Option<(String, u64)>,
+    // The form is there to sign in, and not to register or to change a password.
+    enter: bool,
     typed: Option<(String, String, Zeroizing<String>, Instant)>,
 }
 thread_local! {
     static PAGES: RefCell<HashMap<usize, Page>> = RefCell::default();
     static OPEN: RefCell<Option<(Rc<Vault>, Instant)>> = const { RefCell::new(None) };
-    // One question at a time.
-    static BUSY: Cell<bool> = const { Cell::new(false) };
 }
 
 fn path() -> PathBuf {
@@ -112,7 +105,7 @@ fn explain(f: Fault) -> &'static str {
 }
 fn unlocked() -> Option<Rc<Vault>> {
     OPEN.with_borrow_mut(|o| {
-        if o.as_ref().is_some_and(|(_, used)| used.elapsed().as_secs() > IDLE) {
+        if o.as_ref().is_some_and(|(_, used)| used.elapsed().as_secs() > IDLE) && !page::pref("vault_stay", false) {
             *o = None;
         }
         o.as_mut().map(|(v, used)| {
@@ -127,42 +120,11 @@ fn keep(v: Vault) -> Rc<Vault> {
     v
 }
 
-// ---- Small windows
-unsafe fn dialog(title: &str) -> (P, P) {
-    let d = gtk_dialog_new();
-    gtk_window_set_title(d, c(title).as_ptr());
-    gtk_window_set_transient_for(d, WIN.get());
-    gtk_window_set_modal(d, 1);
-    gtk_window_set_default_size(d, 460, -1);
-    let area = gtk_dialog_get_content_area(d);
-    gtk_container_set_border_width(area, 14);
-    (d, area)
-}
-unsafe fn text(into: P, s: &str) {
-    let l = gtk_label_new(c(s).as_ptr());
-    gtk_label_set_xalign(l, 0.0);
-    gtk_label_set_line_wrap(l, 1);
-    gtk_label_set_max_width_chars(l, 52);
-    gtk_box_pack_start(into, l, 0, 0, 4);
-}
-unsafe fn field(into: P, hint: &str, hidden: bool) -> P {
-    let e = gtk_entry_new();
-    gtk_entry_set_placeholder_text(e, c(hint).as_ptr());
-    gtk_entry_set_visibility(e, !hidden as i32);
-    gtk_entry_set_activates_default(e, 1);
-    gtk_box_pack_start(into, e, 0, 0, 4);
-    e
-}
-unsafe fn buttons(d: P, accept: &str) {
-    gtk_dialog_add_button(d, c"Cancel".as_ptr(), CANCEL);
-    gtk_dialog_add_button(d, c(accept).as_ptr(), OK);
-    gtk_dialog_set_default_response(d, OK);
-}
+// ---- Fields and files
 unsafe fn typed(e: P) -> Zeroizing<String> {
     Zeroizing::new(string(gtk_entry_get_text(e)))
 }
-unsafe fn choose_file(save: bool) -> Option<PathBuf> {
-    let title = if save { c"Save a backup of the Vault" } else { c"Choose a Vault backup" };
+unsafe fn choose_file(save: bool, title: &CStr) -> Option<PathBuf> {
     let f = gtk_file_chooser_native_new(title.as_ptr(), WIN.get(), save as i32, c"Choose".as_ptr(), c"Cancel".as_ptr());
     if save {
         gtk_file_chooser_set_current_name(f, c"ViewZero-backup.vault".as_ptr());
@@ -177,76 +139,9 @@ unsafe fn choose_file(save: bool) -> Option<PathBuf> {
     g_object_unref(f);
     chosen
 }
-// Creates, restores or unlocks the Vault. `why` says what it is needed for.
-unsafe fn unlock(why: &str) -> Option<Rc<Vault>> {
-    if let Some(v) = unlocked() {
-        return Some(v);
-    }
-    let new = !path().exists();
-    let mut problem = String::new();
-    loop {
-        let (d, area) = dialog(if new { "Create your Vault" } else { "Unlock the Vault" });
-        text(area, why);
-        if new {
-            text(area, "Choose a master password of at least 10 characters. It cannot be recovered if you forget it.");
-        }
-        if !problem.is_empty() {
-            text(area, &problem);
-        }
-        let first = field(area, "Master password", true);
-        let again = if new { field(area, "Master password again", true) } else { NIL };
-        if new {
-            gtk_dialog_add_button(d, c"Restore a backup…".as_ptr(), 1);
-        }
-        buttons(d, if new { "Create" } else { "Unlock" });
-        gtk_widget_show_all(d);
-        let answer = gtk_dialog_run(d);
-        let master = typed(first);
-        let repeated = if new { typed(again) } else { master.clone() };
-        gtk_widget_destroy(d);
-        let result = match answer {
-            1 => {
-                if master.is_empty() {
-                    problem = "Type the backup's master password first, then choose Restore.".into();
-                    continue;
-                }
-                match choose_file(false) {
-                    Some(file) => Vault::restore(&file, &path(), &master),
-                    None => continue,
-                }
-            }
-            OK if new && master.chars().count() < MINIMUM => {
-                problem = "Use at least 10 characters.".into();
-                continue;
-            }
-            OK if *master != *repeated => {
-                problem = "The two passwords are different.".into();
-                continue;
-            }
-            OK if new => Vault::create(&path(), &master),
-            OK => Vault::open(&path(), &master),
-            _ => return None,
-        };
-        match result {
-            Ok(v) => return Some(keep(v)),
-            Err(f) => problem = explain(f).into(),
-        }
-    }
-}
-
 // ---- Saved logins
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-// Adds a login, or replaces the password of the same name on the same site.
-fn remember(v: &Vault, site: &str, user: &str, pass: &str) -> Result<(), Fault> {
-    v.change(|list| {
-        let id = list.iter().map(|e| e.id).max().unwrap_or(0) + 1;
-        match list.iter_mut().find(|e| e.site == site && e.user == user) {
-            Some(e) => (e.pass, e.changed) = (pass.into(), now()),
-            None => list.push(Entry { id, site: site.into(), user: user.into(), pass: pass.into(), changed: now() }),
-        }
-    })
 }
 // The page in front, when it may receive a password.
 unsafe fn front() -> Option<(P, String)> {
@@ -282,13 +177,16 @@ unsafe fn copy(pass: &str) {
 }
 // Whether the address bar shows the key, by the same rules as on Windows.
 pub unsafe fn key() -> bool {
+    if !page::pref("passwords", true) && !path().exists() {
+        return false;
+    }
     let Some((view, site)) = front() else { return false };
     let manager = webkit_web_view_get_user_content_manager(view);
     let form = PAGES.with_borrow(|p| p.get(&(manager as usize))?.form.clone());
     match form.filter(|f| f.0 == site).map_or(0, |f| f.1) {
         2 => true,
         1 => path().exists(),
-        _ => unlocked().and_then(|v| v.list().ok()).is_some_and(|l| l.iter().any(|e| e.site == site)),
+        _ => unlocked().and_then(|v| v.list().ok()).is_some_and(|l| l.iter().any(|e| logins::same(&e.site, &site))),
     }
 }
 unsafe fn fill(view: P, site: &str, user: &str, pass: &str) {
@@ -301,31 +199,6 @@ unsafe fn fill(view: P, site: &str, user: &str, pass: &str) {
     evaluate(view, &body, ignore, NIL);
     gtk_widget_grab_focus(view);
 }
-// ---- The question after a sign-in
-unsafe fn offer(site: String, user: String, pass: Zeroizing<String>) {
-    if BUSY.replace(true) {
-        return;
-    }
-    // Say nothing when this is already saved.
-    let known = unlocked().and_then(|v| v.list().ok()).and_then(|l| {
-        l.iter().find(|e| e.site == site && e.user == user).map(|e| e.pass == *pass)
-    });
-    if known != Some(true) {
-        let verb = if known.is_some() { "Update the saved" } else { "Save the" };
-        let name = if user.is_empty() { String::new() } else { format!(" of {user}") };
-        let question = format!("{verb} password{name} for {site}?");
-        if ask::ask(&question, "Save", "Not now", Kind::Careful) {
-            if let Some(v) = unlock(&question) {
-                match remember(&v, &site, &user, &pass) {
-                    Ok(()) => {}
-                    Err(f) => extra::alert(explain(f)),
-                }
-            }
-        }
-    }
-    BUSY.set(false);
-}
-
 // ---- The page
 unsafe fn evaluate(view: P, body: &str, done: unsafe extern "C" fn(P, P, P), data: P) {
     webkit_web_view_call_async_javascript_function(
@@ -365,9 +238,13 @@ unsafe extern "C" fn heard(manager: P, result: P, _: P) {
             match v["k"].as_str().unwrap_or_default() {
                 "form" => {
                     p.form = Some((site, v["f"].as_u64().unwrap_or(0)));
+                    p.enter = v["s"] == true;
                     shown = true;
                 }
                 "page" => {
+                    (p.form, p.enter) = (None, false);
+                    logins::fresh();
+                    shown = true;
                     p.typed.take_if(|t| t.3.elapsed().as_secs() > 90);
                 }
                 "user" => p.user = Some((site, part("u"), Instant::now())),
@@ -387,11 +264,13 @@ unsafe extern "C" fn heard(manager: P, result: P, _: P) {
         }
     });
     if shown {
+        logins::recommend();
         dispatch(Event::Refresh);
     }
     if let Some((site, user, pass, _)) = ready {
-        if !private() {
-            offer(site, user, pass);
+        let view = panels::VIEWS.with_borrow(|v| v.iter().copied().find(|&w| webkit_web_view_get_user_content_manager(w) == manager));
+        if let Some(view) = view {
+            logins::offer(view, site, user, pass);
         }
     }
 }

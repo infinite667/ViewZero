@@ -147,6 +147,8 @@ extern "C" {
     fn webkit_navigation_action_get_request(a: P) -> P;
     fn webkit_uri_request_get_uri(r: P) -> Str;
     fn webkit_policy_decision_ignore(d: P);
+    fn webkit_policy_decision_use_with_policies(d: P, policies: P);
+    fn webkit_website_policies_new_with_policies(first: Str, ...) -> P;
     fn webkit_permission_request_deny(p: P);
     fn webkit_response_policy_decision_is_mime_type_supported(d: P) -> i32;
     fn webkit_download_cancel(p: P);
@@ -411,6 +413,14 @@ unsafe extern "C" fn policy(w: P, d: P, kind: i32, id: P) -> i32 {
         _ => false,
     };
     if ok {
+        let target = string(webkit_web_view_get_uri(w));
+        // What the person chose for this site. Without a choice only silent videos start.
+        if let Some(on) = (kind == 0).then(|| sites::of(&target, "autoplay")).flatten() {
+            let policies = webkit_website_policies_new_with_policies(c"autoplay".as_ptr(), if on { 0i32 } else { 2i32 }, NIL);
+            webkit_policy_decision_use_with_policies(d, policies);
+            g_object_unref(policies);
+            return 1;
+        }
         0
     } else {
         webkit_policy_decision_ignore(d);
@@ -988,10 +998,12 @@ unsafe fn wallpaper(css: CString) -> CString {
 }
 pub fn run() {
     unsafe {
-        persons::begin();
         if shield::lists::helper() {
+            persons::begin();
             shield::lists::prepare();
         }
+        persons::choose();
+        persons::begin();
         // Another app asked for a link, and a window is already open for it.
         if single::handed_over() {
             return;
@@ -1006,6 +1018,7 @@ pub fn run() {
     #side { background-color:#101016; padding:8px 6px; } #side box, #side button { background-color:transparent; border-color:transparent; }
     #side #tab { background-color:#1a1921; border-radius:9px; min-height:32px; } #side #front { background-color:#302c3e; border-radius:9px; min-height:32px; }
     #toolbar, #toolbar box { background-color:#1a1921; } #toolbar { padding:4px 6px; } #toolbar entry { background-color:#101016; }
+    tooltip, tooltip.background { background-color:#1a1921; border:1px solid #3d3654; border-radius:8px; } tooltip decoration { background:none; border:none; box-shadow:none; } tooltip box, tooltip label { background-color:transparent; color:#f8f7ff; }
     #flat, #flat button { background:transparent;border-color:transparent; }
     button:hover, #flat:hover, #titlebar button:hover { background-color:#3d3654; } entry:focus { border-color:#af86ff; }
     popover#panel { background-color:#1a1921; border:1px solid #3d3654; border-radius:10px; padding:8px; }
@@ -1016,6 +1029,7 @@ pub fn run() {
     popover#panel #zoom button { padding:2px 12px; min-height:22px; background-color:#302c3e; border:none; }
     popover#panel #card { background-color:#242230; border-radius:10px; padding:10px 12px; }
     popover#panel #strong { font-weight:700; }
+    popover#panel button#login { background-color:#242230; border:none; border-radius:10px; padding:7px 12px; } popover#panel button#login:hover { background-color:#352c49; } popover#panel #accent { color:#af86ff; font-weight:700; }
     popover#panel #warn { color:#ffb453; font-size:12px; } popover#panel #main { background-color:#8052f0; border:none; } popover#panel #soft { background-color:#383246; border:none; }
     popover#panel progressbar trough { min-height:4px; background-color:#484156; border:none; border-radius:2px; } popover#panel progressbar progress { min-height:4px; background-color:#af86ff; border:none; border-radius:2px; }
     popover#panel #big { font-size:22px; font-weight:700; color:#af86ff; }
@@ -1050,7 +1064,7 @@ pub fn run() {
     #drop #zoom button { background-color:#353043; border:none; border-radius:9px; padding:0; min-height:30px; }
     #drop #zoom button:hover { background-color:#3d3654; }
     #drop separator { background-color:#353043; min-height:1px; margin:0 5px; }
-    popover#panel button#chosen { background-color:#362e45; border-color:#362e45; }
+    popover#panel button#chosen { background-color:#362e45; border:none; padding:5px 9px; min-height:22px; }
     popover#panel separator { background-color:#302c3e; min-height:1px; }
     #home { background-image:url('file:///usr/share/viewzero/dusk.jpg');background-size:cover;background-position:center; }
     #home box { background-color:transparent; }
@@ -1106,6 +1120,7 @@ pub fn run() {
         gtk_header_bar_set_show_close_button(tabs, 0);
         g_object_set(tabs, c"spacing".as_ptr(), 1i32, NIL);
         window_buttons(tabs);
+        persons::label(tabs);
         gtk_header_bar_set_decoration_layout(tabs, c":minimize,maximize,close".as_ptr());
         let strip = gtk_box_new(0, 3);
         gtk_widget_set_halign(strip, 1);
@@ -1167,6 +1182,7 @@ pub fn run() {
                 downloads::BUTTON.set(w);
                 on(w, "clicked", show_downloads as P, 0);
             } else {
+                vault::logins::BUTTON.set(w);
                 on(w, "clicked", vault::page::toggle as P, n);
             }
             gtk_box_pack_start(bar, w, 0, 0, 0);
@@ -1268,6 +1284,7 @@ pub fn run() {
         panels::apply();
         // Data that should have gone on exit goes before the tabs are read.
         files::begin();
+        vault::logins::begin();
         if files::locked() {
             extra::alert("History and bookmarks stay closed\n\nThey are encrypted, and the keyring of this system did not give the key to ViewZero. Nothing is lost. Unlock the keyring, then start ViewZero again.");
         }
@@ -1282,7 +1299,10 @@ pub fn run() {
         g_timeout_add_seconds(1, update::poll, NIL);
         g_timeout_add_seconds(20, vault::page::watch_idle, NIL);
         g_timeout_add_seconds(1, update::whats_new, NIL);
-        update::check(false);
+        if vault::page::pref("app_updates", true) {
+            update::check(false);
+        }
+        vault::page::name_profile();
         gtk_main();
         extra::quitting();
         shutdown();

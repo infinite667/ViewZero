@@ -109,7 +109,9 @@ fn parse(text: &str) -> Choices {
         let (Some(site), Some(what), Some(answer)) = (parts.next(), parts.next(), parts.next()) else { continue };
         // Before 0.5.8 the words of the question were kept, and one answer could hold two.
         for what in what.split(" and ") {
-            if let Some(k) = KINDS.iter().find(|k| k.key == what || !k.ask.is_empty() && k.ask == what) {
+            if what == "password" {
+                out.insert((site.into(), what.into()), answer == "yes");
+            } else if let Some(k) = KINDS.iter().find(|k| k.key == what || !k.ask.is_empty() && k.ask == what) {
                 out.insert((site.into(), k.key.into()), answer == "yes");
             }
         }

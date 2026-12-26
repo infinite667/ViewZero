@@ -675,7 +675,7 @@ pub unsafe fn address_buttons(address: P) {
     let image = art::icon("key");
     gtk_widget_set_visible(image, 1);
     gtk_button_set_image(key, image);
-    on(key, "clicked", vault::page::toggle as P, 2);
+    on(key, "clicked", vault::logins::pressed as P, 0);
     gtk_box_pack_start(address, key, 0, 0, 0);
 }
 pub unsafe fn mark_address(url: &str, home: bool) {
@@ -688,7 +688,8 @@ pub unsafe fn mark_address(url: &str, home: bool) {
     }
     gtk_widget_set_visible(STAR.get(), (page && !private()) as i32);
     sites::mark(url, page);
-    gtk_widget_set_visible(KEY.get(), (!home && !private() && vault::key()) as i32);
+    vault::logins::recommend();
+    gtk_widget_set_visible(KEY.get(), (!home && vault::key()) as i32);
 }
 
 // ---- Full screen

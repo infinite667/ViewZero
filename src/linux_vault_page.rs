@@ -66,7 +66,7 @@ unsafe extern "C" fn position(layer: P, child: P, area: *mut Area, _: P) -> i32 
 }
 #[path = "linux_pages.rs"]
 mod pages;
-pub use pages::{flip_pref, apply_strict, pref, save_tabs, saved_tabs, visited};
+pub use pages::{name_profile, flip_pref, apply_strict, pref, save_tabs, saved_tabs, visited};
 const NAV: [(&str, &str); 14] = [
     ("Appearance", "M3 3h11v5M14 12v3H3V3M7 11l8-8 1.5 1.5-8 8-2 .5z"),
     ("Performance", "M2 2h14v14H2zM4 12l3-4 3 2 4-5"),
@@ -333,6 +333,7 @@ unsafe fn draw() {
         STATE.with_borrow_mut(|s| s.listed = true);
         let line = row(body);
         press(line, "Add", if form == Form::Add { "main" } else { "soft" }, 66, 5);
+        press(line, "Import", "soft", 78, 15);
         press(line, "Back up", if form == Form::Backup { "main" } else { "soft" }, 86, 6);
         press(line, "Master password", if form == Form::Master { "main" } else { "soft" }, 146, 7);
         press(line, "Lock", "soft", 66, 8);
@@ -364,11 +365,14 @@ unsafe fn draw() {
             press(line, "Cancel", "soft", 120, 11);
         } else {
             let here = STATE.with_borrow(|s| s.here.as_ref().map(|h| h.1.clone()));
-            let mine = |e: &Entry| Some(&e.site) == here.as_ref();
+            let mine = |e: &Entry| here.as_ref().is_some_and(|h| logins::same(h, &e.site));
+            pages::toggle(body, "Suggest saved logins", "Shows a small prompt on a page where you can sign in.", pref("recommend", true), 16);
+            pages::toggle(body, "Offer to save passwords", "Asks after you sign in to a site. Never in private windows.", pref("passwords", true), 17);
+            pages::toggle(body, "Stay unlocked", "Off locks after 10 minutes without use, and when the screen locks.", pref("vault_stay", false), 18);
             let mut order: Vec<&Entry> = list.iter().collect();
             order.sort_by_key(|e| (!mine(e), e.site.clone(), e.user.clone()));
             if order.is_empty() {
-                words(body, "info", "No passwords here yet. Sign in on a website and ViewZero asks to save it.");
+                words(body, "info", "No passwords here yet. Import takes the CSV file that other browsers export.");
             } else {
                 let filter = gtk_entry_new();
                 gtk_entry_set_placeholder_text(filter, c"Type to filter this list…".as_ptr());
@@ -470,6 +474,7 @@ unsafe extern "C" fn act(_: P, code: P) {
                     Ok(vault) => {
                         keep(vault);
                         draw();
+                        logins::opened();
                     }
                     Err(f) => say(explain(f)),
                 }
@@ -489,12 +494,13 @@ unsafe extern "C" fn act(_: P, code: P) {
                     keep(vault);
                     STATE.with_borrow_mut(|s| s.restore = None);
                     draw();
+                    logins::opened();
                 }
                 Err(f) => say(explain(f)),
             }
         }
         4 => {
-            if let Some(file) = choose_file(false) {
+            if let Some(file) = choose_file(false, c"Choose a Vault backup") {
                 STATE.with_borrow_mut(|s| s.restore = Some(file));
                 draw();
             }
@@ -502,10 +508,11 @@ unsafe extern "C" fn act(_: P, code: P) {
         5 => show_form(if form == Form::Add { Form::None } else { Form::Add }),
         6 => show_form(if form == Form::Backup { Form::None } else { Form::Backup }),
         7 => show_form(if form == Form::Master { Form::None } else { Form::Master }),
-        8 => {
-            OPEN.set(None);
-            show_form(Form::None);
-        }
+        8 => lock(),
+        15 => import_file(),
+        16 => flip_here("recommend", true),
+        17 => flip_here("passwords", true),
+        18 => flip_here("vault_stay", false),
         9 => save(form),
         11 => {
             STATE.with_borrow_mut(|s| s.restore = None);
@@ -534,7 +541,9 @@ unsafe fn save(form: Form) {
                         (e.site, e.user, e.pass, e.changed) = (site, v[1].to_string(), v[2].to_string(), now());
                     }
                 }),
-                _ => remember(&vault, &site, &v[1], &v[2]),
+                _ => vault.change(|l| {
+                    logins::put(l, &site, &v[1], &v[2], now());
+                }),
             }
         }
         Form::Master if v.len() == 3 => {
@@ -554,7 +563,7 @@ unsafe fn save(form: Form) {
             }
         }
         Form::Backup if v.len() == 1 => {
-            let Some(file) = choose_file(true) else { return };
+            let Some(file) = choose_file(true, c"Save a backup of the Vault") else { return };
             match vault.backup(&v[0], &file) {
                 Ok(()) => {
                     show_form(Form::None);
@@ -566,9 +575,42 @@ unsafe fn save(form: Form) {
         _ => return,
     };
     match result {
-        Ok(()) => show_form(Form::None),
+        Ok(()) => {
+            logins::index();
+            show_form(Form::None);
+        }
         Err(f) => say(explain(f)),
     }
+}
+pub unsafe fn lock() {
+    OPEN.set(None);
+    if STATE.with_borrow(|s| !s.page.is_null() && s.section == VAULT) {
+        show_form(Form::None);
+    }
+}
+unsafe fn flip_here(key: &str, start: bool) {
+    pages::write_flag(key, start);
+    draw();
+}
+// Turns a switch off that is on without a choice.
+pub unsafe fn turn_off(key: &str) {
+    pages::write_flag(key, true);
+}
+unsafe fn import_file() {
+    let Some(file) = choose_file(false, c"Passwords from another browser, a CSV file") else { return };
+    let bytes = Zeroizing::new(std::fs::read(&file).unwrap_or_default());
+    let text = Zeroizing::new(String::from_utf8_lossy(&bytes).into_owned());
+    let found = crate::exports::table(&text, crate::rules::origin);
+    let Some(vault) = unlocked() else { return draw() };
+    let mut added = 0;
+    let result = if found.is_empty() { Ok(()) } else { vault.change(|l| added = found.iter().filter(|e| logins::put(l, &e.site, &e.user, &e.pass, now())).count()) };
+    logins::index();
+    draw();
+    say(&match result {
+        Err(f) => explain(f).into(),
+        _ if found.is_empty() => "No passwords were found in that file.".into(),
+        _ => format!("{added} passwords added. Delete the file now, because anyone can read it."),
+    });
 }
 // The buttons on one saved login.
 unsafe fn saved(code: usize) {
@@ -580,7 +622,7 @@ unsafe fn saved(code: usize) {
     match what {
         0 => {
             let here = STATE.with_borrow(|s| s.here.clone());
-            if let Some((view, site)) = here.filter(|h| h.1 == e.site) {
+            if let Some((view, site)) = here.filter(|h| logins::same(&h.1, &e.site)) {
                 close();
                 fill(view, &site, &e.user, &e.pass);
             }
@@ -599,7 +641,10 @@ unsafe fn saved(code: usize) {
             if ask::ask(&format!("Delete the password of {who} for {}?\n\nThis cannot be undone.", e.site), "Delete", "Cancel", Kind::Danger) {
                 let id = e.id;
                 match vault.change(|l| l.retain(|e| e.id != id)) {
-                    Ok(()) => draw(),
+                    Ok(()) => {
+                        logins::index();
+                        draw();
+                    }
                     Err(f) => say(explain(f)),
                 }
             }
@@ -609,7 +654,7 @@ unsafe fn saved(code: usize) {
 // Takes the list off the screen when the Vault locks itself.
 pub unsafe extern "C" fn watch_idle(_: P) -> i32 {
     let listed = STATE.with_borrow(|s| !s.page.is_null() && s.listed);
-    let expired = OPEN.with_borrow(|o| o.as_ref().is_none_or(|(_, used)| used.elapsed().as_secs() > IDLE));
+    let expired = !pref("vault_stay", false) && OPEN.with_borrow(|o| o.as_ref().is_none_or(|(_, used)| used.elapsed().as_secs() > IDLE));
     if listed && expired {
         OPEN.set(None);
         show_form(Form::None);

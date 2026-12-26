@@ -170,8 +170,7 @@ pub unsafe fn load() {
     }
     let folder = folder();
     if let Ok(note) = std::fs::read_to_string(folder.join("ready")) {
-        let mut words = note.split(' ').map(str::to_owned);
-        *VERSIONS.lock().unwrap() = [words.next().unwrap_or_default(), words.next().unwrap_or_default()];
+        note_versions(&note);
         std::thread::spawn(move || {
             let mut engine = Engine::default();
             if std::fs::read(folder.join("engine")).is_ok_and(|data| engine.deserialize(&data).is_ok()) {
@@ -205,7 +204,17 @@ pub fn ready() -> bool {
 }
 
 // ---- Updates
+fn note_versions(note: &str) {
+    let mut words = note.split(' ').map(str::to_owned);
+    *VERSIONS.lock().unwrap() = [words.next().unwrap_or_default(), words.next().unwrap_or_default()];
+}
 pub fn inspect() -> ([String; 2], String) {
+    // On the home page nothing has asked for the filters yet.
+    if VERSIONS.lock().unwrap()[0].is_empty() {
+        if let Ok(note) = std::fs::read_to_string(folder().join("ready")) {
+            note_versions(&note);
+        }
+    }
     let v = VERSIONS.lock().unwrap().clone().map(|v| if v.is_empty() { "…".into() } else { v });
     let age = saved().metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
     let status = if UPDATING.load(Ordering::Relaxed) {

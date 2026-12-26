@@ -10,6 +10,7 @@ extern "C" {
 #[link(name = "gtk-3")]
 extern "C" {
     fn gtk_entry_new() -> P;
+    fn gtk_entry_set_max_length(entry: P, max: i32);
     fn gtk_entry_get_text(entry: P) -> Str;
     fn gtk_entry_set_placeholder_text(entry: P, text: Str);
     fn gtk_widget_set_visible(widget: P, visible: i32);
@@ -86,7 +87,7 @@ unsafe fn button(into: P, label: &str, name: &str, width: i32, code: usize) {
         on(b, "clicked", site_act as P, code - SITE);
     } else if code >= IMPORT {
         on(b, "clicked", import_act as P, code - IMPORT);
-    } else if code >= 1000 && on_profiles() {
+    } else if code >= PEOPLE {
         on(b, "clicked", profile_act as P, code);
     } else {
         on(b, "clicked", act as P, code);
@@ -119,7 +120,7 @@ unsafe fn card(into: P, title: &str, detail: &str, buttons: &[(&str, bool, usize
     gtk_box_pack_start(into, card, 0, 0, 0);
     card
 }
-unsafe fn toggle(into: P, title: &str, detail: &str, on: bool, code: usize) {
+pub unsafe fn toggle(into: P, title: &str, detail: &str, on: bool, code: usize) {
     option(into, title, detail, if on { "On" } else { "Off" }, on, code);
 }
 // Two rows of six accent colours.
@@ -152,6 +153,16 @@ unsafe fn swatches(into: P) {
 }
 // A row that Windows has and Linux does not yet: shown, but it cannot be pressed.
 const SOON: usize = 99;
+// Then the place in the list of languages.
+const LANGUAGE: usize = 400_000;
+// The twelve colours, then the buttons of the form, and from 100 on four for each profile.
+const PEOPLE: usize = 500_000;
+thread_local! {
+    // Which profile the form is for. None inside makes a new one.
+    static PERSON: std::cell::Cell<Option<(Option<u32>, usize)>> = const { std::cell::Cell::new(None) };
+    static PERSON_NAME: RefCell<Option<String>> = const { RefCell::new(None) };
+    static PERSON_FIELD: std::cell::Cell<P> = const { std::cell::Cell::new(NIL) };
+}
 const IMPORT: usize = 1_000_000;
 const SITE: usize = 2_000_000;
 // Then twice the number of a torrent for pause or resume, and one more to remove it.
@@ -212,11 +223,7 @@ pub unsafe fn manage() {
 thread_local! {
     // Whether the profiles page is being drawn, and whether Privacy shows another list.
     static MANAGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static PROFILES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static IMPORTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-fn on_profiles() -> bool {
-    PROFILES.get()
 }
 // The switches of these pages, one "name=on" per line.
 fn flag(text: &str, key: &str, start: bool) -> bool {
@@ -233,7 +240,7 @@ unsafe fn flip(key: &str, start: bool, page: &str) {
     write_flag(key, start);
     go(page);
 }
-unsafe fn write_flag(key: &str, start: bool) {
+pub unsafe fn write_flag(key: &str, start: bool) {
     let on = !pref(key, start);
     let path = data("flags.txt");
     let old = std::fs::read_to_string(&path).unwrap_or_default();
@@ -362,7 +369,9 @@ pub unsafe fn draw(name: &str, body: P) {
     let info = |s: &str| {
         words(body, "info", s);
     };
-    PROFILES.set(name == "Profiles");
+    if name != "Profiles" {
+        PERSON.set(None);
+    }
     if name != "Privacy" {
         IMPORTING.set(false);
         MANAGING.set(false);
@@ -399,6 +408,9 @@ pub unsafe fn draw(name: &str, body: P) {
             swatches(body);
             caption("Window");
             toggle(body, "Vertical tabs", "Show the tabs as a list at the left side.", panels::vertical(), 14);
+            if !private() {
+                toggle(body, "Reopen tabs on launch", "Bring back the tabs of this profile from last time. Only the one in front loads.", pref("restore", false), 40);
+            }
             caption("New tab");
             toggle(body, "Mountain wallpaper", "Turn off for a solid dark background.", panels::wallpaper(), 15);
             toggle(body, "Developer tools at the side", "Off opens them in a window of their own.", pref("tools_side", true), 49);
@@ -408,44 +420,47 @@ pub unsafe fn draw(name: &str, body: P) {
         "Performance" => {
             option(body, &format!("{} MB memory", memory()), "ViewZero and its web processes, read when this page opens.", "Unload tabs", false, 5);
             option(body, "Suspend inactive pages", "The Linux engine has no switch for this. It already slows pages you are not looking at.", "Automatic", false, SOON);
-            toggle(body, "Unload tabs after 30 minutes", "Keeps tabs that play audio or hold typed text.", pref("unload", true), 90);
-            toggle(body, "Start the engine while typing", "Start the engine before you submit an address.", pref("warm", true), 91);
-            if !private() {
-                toggle(body, "Restore tabs on launch", "Save up to 60 addresses and open them next time.", pref("restore", false), 40);
-            }
+            toggle(body, "Unload tabs after 30 minutes", "Keeps tabs that play audio or hold typed text. Reopening reloads the page.", pref("unload", true), 90);
+            toggle(body, "Start the engine while typing", "Start the engine on this PC before you submit an address. No prefetch.", pref("warm", true), 91);
             caption("How memory is managed");
+            info("The home screen runs without starting the web engine.");
             info("Unloading discards page state. Select an unloaded tab to fetch it again.");
         }
         "Shields" => {
             caption("Ad and tracker protection");
-            option(body, "Network filters", "Inspect or pause blocking.", "View shield", false, 41);
-            toggle(body, "Hide page elements", "Remove the boxes that adverts leave behind.", pref("hide", true), 70);
-            toggle(body, "Make this PC hard to recognise", "Slightly different pictures and sounds. Needs blocking on.", pref("fingers", false), 71);
+            option(body, "Network filters", "Use the shield in the address bar to inspect or pause blocking.", "View shield", false, 41);
+            toggle(body, "Hide page elements", "Remove the boxes that adverts leave behind, as soon as they appear.", pref("hide", true), 70);
+            toggle(body, "Make this PC hard to recognise", "Sites get slightly different pictures and sounds, so they cannot follow you without cookies.", pref("fingers", false), 71);
             toggle(body, "Strict tracking prevention", "Limit cross-site tracking by known trackers.", pref("strict", false), 42);
             caption("Filter lists");
-            toggle(body, "Automatic updates", "Check easylist.to every four days.", pref("lists", true), 72);
-            {
-                let (v, status) = shield::lists::inspect();
-                option(body, "Filter lists", &format!("EasyList {}   ·   EasyPrivacy {}", v[0], v[1]), "Licenses", false, 12);
+            let (v, status) = shield::lists::inspect();
+            info(&format!("EasyList    {}          EasyPrivacy    {}", v[0], v[1]));
+            if private() {
+                info("Private windows read saved lists and skip network updates.");
+            } else {
+                toggle(body, "Automatic updates", "Check easylist.to every four days while the browser is running.", pref("lists", true), 72);
                 option(body, "List status", &status, "Update now", true, 73);
             }
             info("Engine by Brave Software. Filter data by the EasyList authors.");
         }
         "Privacy" => {
             let engine = if pref("brave", false) { "Brave" } else if pref("duck", false) { "DuckDuckGo" } else { "Google" };
-            option(body, "Search engine", "Switch between Google, DuckDuckGo and Brave.", engine, true, 43);
-            toggle(body, "Search suggestions", "Sends searches to your search engine as you type.", pref("suggest", true), 92);
+            option(body, "Search engine", "Google, DuckDuckGo or Brave Search. A click changes it.", engine, true, 43);
+            toggle(body, "Search suggestions", "Sends searches to your search engine as you type. Never in private windows.", pref("suggest", true), 92);
             toggle(body, "Always use secure connections", "Try HTTPS first and ask before opening a site without it.", pref("secure", true), 66);
             toggle(body, "Let sites ask for access", "Camera, microphone, location and more. Off blocks every question.", pref("ask", true), 44);
-            option(body, "Site permissions", "Sites with settings of their own.", "Manage", false, 64);
+            option(body, "Site permissions", "Sites with choices of their own.", "Manage", false, 64);
             if !private() {
-                toggle(body, "Save browsing history", "Recent addresses, kept on this PC.", pref("history", true), 45);
+                toggle(body, "Save browsing history", "Up to 2,000 recent addresses, encrypted on this PC.", pref("history", true), 45);
                 toggle(body, "Ask where to save downloads", "When off, files go to your Downloads folder.", pref("confirm", false), 46);
-                option(body, "Import from another browser", "Bring your bookmarks and history.", "Import", false, 62);
+                option(body, "Import from another browser", "Bring your bookmarks and history from Brave, Chrome, Firefox and others.", "Import", false, 62);
             }
-            option(body, "Timed private window", "Closes after 15 minutes. Unsaved forms will be lost.", "Open", false, 47);
-            option(body, "Clear browsing data", "History, cookies, cache and downloads, now or on exit.", "Choose", false, 8);
+            option(body, "Timed private window", "Automatically closes after 15 minutes. Unsaved forms will be lost.", "Open", false, 47);
+            option(body, "Clear browsing data", "Choose what to delete now, or every time you close ViewZero.", "Choose", false, 8);
             caption("Privacy defaults");
+            info("Access is granted per site. You can change it at the left of the address.");
+            info("Notifications are blocked unless you allow them for a site.");
+            info("DNS resolution is managed by the operating system.");
             info("Private windows skip saved history and download records.");
         }
         "Torrents" => {
@@ -471,24 +486,79 @@ pub unsafe fn draw(name: &str, body: P) {
         "Translation" => {
             option(body, "Your language", "Pages in other languages can be translated to this one.", tools::translate::mine_name(), false, 93);
             toggle(body, "Offer to translate", "Show a button on pages in another language.", pref("translate", true), 94);
-            option(body, "Downloaded languages", "Language files are kept on this PC.", "Remove all", false, 95);
+            caption("Languages on this PC");
+            let list = tools::translate::installed();
+            if list.is_empty() {
+                info("None yet. A language is downloaded when you translate from it for the first time.");
+            }
+            for (i, (_, name, size)) in list.iter().enumerate() {
+                option(body, name, &format!("{} MB, from Mozilla", (size >> 20).max(1)), "Remove", false, LANGUAGE + i);
+            }
             info("Translation runs on this PC. The engine and each language are downloaded once from Mozilla.");
         }
         "Profiles" => {
-            let own = persons::id();
-            let list = persons::all();
-            let name = list.iter().find(|p| p.0 == own).map_or("Default", |p| &p.1);
-            option(body, name, "This window", "Edit", false, 60);
-            option(body, "Another profile", "For work, school or someone else on this PC.", "Create new", true, 61);
-            for (id, name) in list.iter().filter(|p| p.0 != own) {
-                let mut buttons = vec![("Open", false, 1000 + *id as usize * 2)];
-                if *id != 0 {
-                    buttons.push(("Remove", false, 1001 + *id as usize * 2));
+            let all = persons::all();
+            if let Some((id, color)) = PERSON.get() {
+                caption(if id.is_some() { "Change this profile" } else { "New profile" });
+                let name = match id {
+                    Some(id) => all.list.iter().find(|p| p.id == id).map_or(String::new(), |p| p.name.clone()),
+                    None => persons::suggested(&all),
+                };
+                words(body, "label", "Name");
+                let field = gtk_entry_new();
+                gtk_entry_set_text(field, c(&PERSON_NAME.with_borrow(|n| n.clone().unwrap_or(name))).as_ptr());
+                gtk_entry_set_max_length(field, 30);
+                on(field, "activate", profile_act as P, PEOPLE + 13);
+                gtk_box_pack_start(body, field, 0, 0, 0);
+                PERSON_FIELD.set(field);
+                words(body, "label", "Color");
+                let line = gtk_box_new(0, 6);
+                for (i, (name, light, _)) in panels::THEMES.iter().enumerate() {
+                    let b = gtk_button_new();
+                    gtk_widget_set_name(b, if i == color { c"chosen".as_ptr() } else { c"theme".as_ptr() });
+                    gtk_widget_set_tooltip_text(b, c(name).as_ptr());
+                    let dot = format!(r##"<circle cx="11" cy="11" r="11" fill="rgb({},{},{})"/>"##, light >> 16, light >> 8 & 255, light & 255);
+                    gtk_container_add(b, art::image(22, 22, &dot));
+                    on(b, "clicked", profile_act as P, PEOPLE + i);
+                    gtk_box_pack_start(line, b, 0, 0, 0);
                 }
-                card(body, name, "Profile on this PC", &buttons);
+                gtk_box_pack_start(body, line, 0, 0, 4);
+                if id.is_none() {
+                    info("It starts empty, with its own history, bookmarks, Vault, extensions and settings.");
+                }
+                let line = gtk_box_new(0, 10);
+                button(line, if id.is_some() { "Save" } else { "Create" }, "main", 150, PEOPLE + 13);
+                button(line, "Cancel", "soft", 120, PEOPLE + 14);
+                gtk_box_pack_start(body, line, 0, 0, 4);
+                return;
             }
-            option(body, "Guest mode", "A private window that keeps no history.", "Open", false, 48);
-            info("Each profile has its own history, bookmarks, Vault, sign-ins and settings.");
+            for p in &all.list {
+                let here = p.id == persons::id();
+                let code = PEOPLE + 100 + p.id as usize * 4;
+                let mut buttons = vec![];
+                if !here {
+                    buttons.push(("Open", true, code));
+                }
+                buttons.push(("Edit", false, code + 1));
+                if !here && p.id != 0 {
+                    buttons.push(("Delete", false, code + 2));
+                }
+                let about = match (here, p.id) {
+                    (true, _) => "This window",
+                    (_, 0) => "The first profile",
+                    _ => "On this PC",
+                };
+                let row = card(body, &p.name, about, &buttons);
+                let face = persons::face(p, 40);
+                gtk_box_pack_start(row, face, 0, 0, 0);
+                gtk_box_reorder_child(row, face, 0);
+            }
+            option(body, "Another profile", "For work, school or someone else on this PC.", "Create new", true, PEOPLE + 15);
+            option(body, "Guest mode", "A window that starts empty and keeps nothing.", "Open", false, 48);
+            if all.list.len() > 1 {
+                toggle(body, "Ask at the start", "Off opens the profile that you used last.", all.ask, PEOPLE + 16);
+            }
+            info("Each profile has its own history, bookmarks, Vault, sign-ins, extensions and settings.");
             info("They are stored only on this PC. No account and no online service is involved.");
         }
         "Downloads" => {
@@ -577,7 +647,19 @@ pub unsafe fn draw(name: &str, body: P) {
         }
         "About" => {
             caption(concat!("ViewZero ", env!("CARGO_PKG_VERSION"), "   ·   Made by Murat Mehmeti with Sara Neziri"));
-            option(body, "ViewZero updates", "Asks GitHub for the latest version. Nothing installs without your OK.", "Check again", false, 10);
+            if private() {
+                info("Private windows do not look for updates.");
+            } else {
+                let (title, about, label, install) = update::row();
+                option(body, &title, &about, label, install, if install { 74 } else { 10 });
+                toggle(body, "Look for updates at launch", "Asks GitHub for the latest version. Nothing installs without your OK.", pref("app_updates", true), 75);
+                toggle(body, "Look for extension updates at launch", "Asks the Chrome Web Store. A dot on the Extensions button shows what it found.", pref("ext_updates", true), 76);
+            }
+            option(body, "What's new", "The changes in every version of ViewZero.", "Show", false, 77);
+            if !private() {
+                let ours = is_default();
+                option(body, "Default browser", if ours { "Links from other apps open in ViewZero." } else { "Open links from other apps in ViewZero." }, if ours { "Default" } else { "Make default" }, false, if ours { SOON } else { 78 });
+            }
             option(body, "EasyList and EasyPrivacy", "The EasyList authors • CC BY-SA 3.0", "Licenses", false, 12);
             option(body, "adblock-rust", "Brave Software • MPL 2.0", "Source", false, 13);
         }
@@ -586,15 +668,62 @@ pub unsafe fn draw(name: &str, body: P) {
     LINKED.with_borrow_mut(|l| *l = linked);
 }
 unsafe extern "C" fn profile_act(_: P, code: P) {
-    let n = code as usize - 1000;
-    let id = (n / 2) as u32;
-    if n % 2 == 0 {
-        if !persons::open(id) {
-            extra::alert("The profile could not be opened.");
+    let n = code as usize - PEOPLE;
+    let id = (n.saturating_sub(100) / 4) as u32;
+    let all = persons::all();
+    match n {
+        0..=11 => {
+            // The name that is being typed stays.
+            PERSON_NAME.set(Some(string(gtk_entry_get_text(PERSON_FIELD.get()))));
+            PERSON.set(PERSON.get().map(|p| (p.0, n)));
         }
-    } else {
-        persons::remove(id);
-        go("Profiles");
+        13 => {
+            let Some((id, color)) = PERSON.get() else { return };
+            let name = string(gtk_entry_get_text(PERSON_FIELD.get()));
+            let done = match id {
+                Some(id) => persons::edit(id, &name, color),
+                None => persons::create(&name, color).is_some(),
+            };
+            if !done {
+                extra::alert("The profile could not be saved on this PC.");
+            }
+            PERSON.set(None);
+        }
+        14 => PERSON.set(None),
+        15 if all.list.len() >= persons::MOST => extra::alert("There is no room for another profile.\n\nDelete one that you no longer need."),
+        15 => person(None, persons::free_color(&all)),
+        16 => persons::ask_at_start(!all.ask),
+        _ => match (n - 100) % 4 {
+            0 => {
+                if !persons::open(id) {
+                    extra::alert("The new window could not be opened.");
+                }
+            }
+            1 => {
+                if let Some(p) = all.list.iter().find(|p| p.id == id) {
+                    person(Some(id), p.color);
+                }
+            }
+            _ => persons::remove(id),
+        },
+    }
+    go("Profiles");
+    if PERSON.get().is_some() {
+        gtk_widget_grab_focus(PERSON_FIELD.get());
+    }
+}
+fn person(id: Option<u32>, color: usize) {
+    PERSON_NAME.set(None);
+    PERSON.set(Some((id, color)));
+}
+// A profile that was made in the start window gets its name here.
+pub unsafe fn name_profile() {
+    if std::env::var_os("VIEWZERO_NAME").is_some() {
+        std::env::remove_var("VIEWZERO_NAME");
+        if let Some(p) = persons::current() {
+            person(Some(p.id), p.color);
+            go("Profiles");
+        }
     }
 }
 unsafe extern "C" fn import_act(_: P, code: P) {
@@ -613,9 +742,18 @@ unsafe extern "C" fn import_act(_: P, code: P) {
         None => format!("{} could not be read. Close that browser and try again.", source.name),
     });
 }
+fn is_default() -> bool {
+    std::process::Command::new("xdg-settings").args(["get", "default-web-browser"]).output().is_ok_and(|o| o.stdout.starts_with(b"viewzero.desktop"))
+}
 unsafe extern "C" fn act(pressed: P, code: P) {
     let code = code as usize;
     let name = NAV[STATE.with_borrow(|s| s.section)].0;
+    if code >= LANGUAGE {
+        if let Some(l) = tools::translate::installed().get(code - LANGUAGE) {
+            tools::translate::remove_language(&l.0);
+        }
+        return go(name);
+    }
     if code >= 100 {
         let (row, what) = ((code - 100) / 10, (code - 100) % 10);
         let url = LINKED.with_borrow(|l| l.get(row).cloned());
@@ -672,7 +810,6 @@ unsafe extern "C" fn act(pressed: P, code: P) {
         90 => flip("unload", true, name),
         93 => tools::translate::pick_mine(pressed),
         94 => flip("translate", true, name),
-        95 => tools::translate::remove_languages(),
         91 => flip("warm", true, name),
         92 => flip("suggest", true, name),
         49 => flip("tools_side", true, name),
@@ -701,14 +838,6 @@ unsafe extern "C" fn act(pressed: P, code: P) {
                 extra::alert("The private window could not be opened.");
             }
         }
-        60 => {
-            persons::rename(persons::id());
-            go(name);
-        }
-        61 => {
-            persons::create();
-            go(name);
-        }
         62 => {
             IMPORTING.set(true);
             go("Privacy");
@@ -724,9 +853,18 @@ unsafe extern "C" fn act(pressed: P, code: P) {
             go("Privacy");
         }
         66 => flip("secure", true, name),
-        70 => {
-            flip("hide", true, name);
-            
+        70 => flip("hide", true, name),
+        74 => update::install_found(),
+        75 => flip("app_updates", true, name),
+        76 => flip("ext_updates", true, name),
+        77 => update::news(),
+        78 => {
+            // The desktop keeps this choice. Any other browser can take it back.
+            let done = std::process::Command::new("xdg-settings").args(["set", "default-web-browser", "viewzero.desktop"]).status().is_ok_and(|s| s.success());
+            if !done || !is_default() {
+                extra::alert("The default browser could not be changed here.\n\nChoose ViewZero in the settings of your desktop.");
+            }
+            go(name);
         }
         71 => {
             flip("fingers", false, name);
