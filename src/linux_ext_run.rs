@@ -529,6 +529,38 @@ pub unsafe fn front_changed() {
 }
 
 // ---- The pages of extensions
+// The engine lets the timers of a page that nobody sees run once a second at most. An extension works
+// out of sight and has to answer at once. WebKitGTK before 2.42 has no switch for it.
+unsafe fn keep_awake(settings: P) {
+    extern "C" {
+        fn dlsym(library: P, name: Str) -> P;
+    }
+    let find = |name: &std::ffi::CStr| Some(dlsym(NIL, name.as_ptr())).filter(|f| !f.is_null());
+    let (Some(all), Some(length), Some(get), Some(name), Some(set), Some(done)) = (
+        find(c"webkit_settings_get_all_features"),
+        find(c"webkit_feature_list_get_length"),
+        find(c"webkit_feature_list_get"),
+        find(c"webkit_feature_get_identifier"),
+        find(c"webkit_settings_set_feature_enabled"),
+        find(c"webkit_feature_list_unref"),
+    ) else {
+        return;
+    };
+    let all: unsafe extern "C" fn() -> P = std::mem::transmute(all);
+    let length: unsafe extern "C" fn(P) -> usize = std::mem::transmute(length);
+    let get: unsafe extern "C" fn(P, usize) -> P = std::mem::transmute(get);
+    let name: unsafe extern "C" fn(P) -> Str = std::mem::transmute(name);
+    let set: unsafe extern "C" fn(P, P, i32) = std::mem::transmute(set);
+    let done: unsafe extern "C" fn(P) = std::mem::transmute(done);
+    let list = all();
+    for i in 0..length(list) {
+        let feature = get(list, i);
+        if string(name(feature)) == "HiddenPageDOMTimerThrottling" {
+            set(settings, feature, 0);
+        }
+    }
+    done(list);
+}
 unsafe fn make_page(id: &str, m: &Value, kind: Kind, around: P) -> P {
     let (manager, settings) = (webkit_user_content_manager_new(), webkit_settings_new());
     // They share one process with each other, which saves memory.
@@ -541,6 +573,9 @@ unsafe fn make_page(id: &str, m: &Value, kind: Kind, around: P) -> P {
     g_object_unref(settings);
     if std::env::var_os("VIEWZERO_EXT_LOG").is_some() {
         g_object_set(settings, c"enable-write-console-messages-to-stdout".as_ptr(), 1i32, NIL);
+    }
+    if kind == Kind::Background {
+        keep_awake(settings);
     }
     let word = match kind {
         Kind::Background => "background",
