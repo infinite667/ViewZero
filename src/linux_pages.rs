@@ -191,6 +191,8 @@ const IMPORT: usize = 1_000_000;
 const SITE: usize = 2_000_000;
 // Then twice the number of a torrent for pause or resume, and one more to remove it.
 const TORRENT: usize = 3_000_000;
+// From here on, the finished ones by their place in the list.
+const DONE: usize = 500_000;
 // Then twice the number of a download to show it, and one more to take it off the list.
 const FILE: usize = 4_000_000;
 thread_local! {
@@ -217,6 +219,11 @@ unsafe extern "C" fn torrent_act(_: P, code: P) {
         1 => {
             torrent::clear_finished();
             go("Torrents");
+        }
+        n if n >= DONE => {
+            if let (Some(folder), Some(name)) = (torrent::folder(), torrent::finished().get(n - DONE)) {
+                downloads::reveal(&folder.join(name).to_string_lossy());
+            }
         }
         n => {
             if n % 2 == 0 {
@@ -501,8 +508,11 @@ pub unsafe fn draw(name: &str, body: P) {
             }
             if !done.is_empty() {
                 caption("Finished");
-                for name in &done {
-                    card(body, name, "Saved in the torrents folder", &[]);
+                for (i, name) in done.iter().enumerate() {
+                    let there = torrent::folder().is_some_and(|f| f.join(name).exists());
+                    let about = if there { "Saved in the torrents folder" } else { "Deleted or moved" };
+                    let show = [("Open folder", false, TORRENT + DONE + i)];
+                    card(body, name, about, if there { &show } else { &[] });
                 }
                 option(body, "Finished list", "The files stay on this PC.", "Clear", false, TORRENT + 1);
             }

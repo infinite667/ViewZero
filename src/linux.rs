@@ -1052,6 +1052,8 @@ pub fn run() {
     #toolbar #dotted { border-color:transparent; background-color:transparent; background-image:radial-gradient(circle at 76% 24%, #af86ff 3px, rgba(0,0,0,0) 4px); } #toolbar #dotted:hover { background-color:#3d3654; }
     #toolbar #recording { background-color:#c92a52; border-color:#c92a52; }
     #toolbar #address #count { color:#af86ff; font-weight:700; padding:0 12px 0 4px; }
+    filechooser, filechooser box, filechooser scrolledwindow, filechooser viewport, filechooser list, filechooser row, filechooser placessidebar, filechooser treeview.view, filechooser stack, filechooser actionbar, filechooser label, filechooser separator { background-color:#14121b; color:#f8f7ff; background-image:none; border-color:#2a2734; }
+    filechooser row:hover { background-color:#2a2438; } filechooser row:hover label, filechooser row:hover box { background-color:transparent; } filechooser row:selected, filechooser row:selected label, filechooser row:selected box, filechooser treeview.view:selected { background-color:#8456f0; } filechooser treeview.view header button { background-color:#1a1921; border-radius:0; }
     #notice { background-color:#14121b; border:1px solid #3d3654; } #notice box, #notice scrolledwindow, #notice viewport { background-color:#14121b; }
     #notice #title { font-size:19px; font-weight:700; } #notice #version { color:#af86ff; font-weight:700; font-size:15px; margin-top:14px; }
     #notice #strong { font-weight:700; font-size:15px; margin-top:6px; } #notice #muted { color:#bab5c9; }
@@ -1168,6 +1170,7 @@ pub fn run() {
         on(edit, "activate", enter as P, 0);
         let address = gtk_box_new(0, 0);
         gtk_widget_set_name(address, c"address".as_ptr());
+        ask::ADDRESS.set(address);
         sites::button(address);
         gtk_box_pack_start(address, edit, 1, 1, 0);
         extra::address_buttons(address);

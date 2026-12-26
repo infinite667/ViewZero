@@ -2,6 +2,22 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.8
+
+- Ad blocking: ViewZero for Linux now uses the full EasyList and EasyPrivacy, as on Windows, and updates them. It also hides the boxes that adverts leave behind.
+- Shield: Turn it off for one site, and see what was blocked there.
+- Extensions: Add extensions from the Chrome Web Store with "Add to ViewZero". The puzzle button opens them, their settings and their updates. ViewZero runs them itself, so some that need more of Chrome do not work yet.
+- Profiles: Use ViewZero for work, school or several people, each with a colour of its own. ViewZero can ask at the start which one to open.
+- Encryption: History, bookmarks, tabs, downloads, choices for sites, cached pages and sign-in cookies are now encrypted while ViewZero is closed.
+- Vault: A small panel offers your logins where you sign in and asks to save new ones. You can import passwords from another browser and make a backup.
+- Site menu: The button at the left of the address shows the connection, certificate, cookies and permissions of a site.
+- Local network: ViewZero asks before a website connects to a program on your PC or to a device on your network.
+- Suggestions: The address bar shows your history and bookmarks as you type.
+- Downloads: The button opens a small list with progress. A file that you deleted or moved is marked.
+- Questions: A question from a page now appears right under the address.
+- Clearing data: The window has the new look, and can also delete your choices for sites.
+- Settings: The pages have the same options as on Windows, such as the default browser, what is new, and languages you can remove.
+
 ## 0.5.7
 
 - Bug fix, ads on video sites: ViewZero now stops many ads that opened in a new tab when you clicked in a video player or on an empty place.

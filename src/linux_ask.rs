@@ -24,13 +24,21 @@ extern "C" {
     fn gtk_label_set_max_width_chars(l: P, n: i32);
     fn gtk_widget_set_app_paintable(w: P, on: i32);
     fn gtk_widget_set_visual(w: P, visual: P);
+    fn gtk_window_move(w: P, x: i32, y: i32);
+    fn gtk_widget_get_window(w: P) -> P;
+    fn gtk_widget_get_allocated_width(w: P) -> i32;
+    fn gtk_widget_get_allocated_height(w: P) -> i32;
+    fn gtk_widget_get_preferred_size(w: P, minimum: P, natural: P);
+    fn gtk_widget_translate_coordinates(from: P, to: P, x: i32, y: i32, to_x: *mut i32, to_y: *mut i32) -> i32;
 }
 #[link(name = "gdk-3")]
 extern "C" {
     fn gdk_screen_get_rgba_visual(screen: P) -> P;
     fn gdk_screen_is_composited(screen: P) -> i32;
+    fn gdk_window_get_origin(w: P, x: *mut i32, y: *mut i32) -> i32;
 }
 thread_local! {
+    pub static ADDRESS: Cell<P> = const { Cell::new(NIL) };
     static TYPED: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static SINCE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -69,6 +77,19 @@ pub unsafe fn round(d: P) -> bool {
     }
     round
 }
+// A question from a page is under the address, where the site is named.
+unsafe fn under_address(d: P) {
+    let (bar, main) = (ADDRESS.get(), WIN.get());
+    let (mut x, mut y, mut left, mut top, mut size) = (0, 0, 0, 0, [0; 2]);
+    if bar.is_null() || gtk_widget_get_window(main).is_null() {
+        gtk_window_set_position(d, 4);
+        return;
+    }
+    gtk_widget_get_preferred_size(d, NIL, (&mut size as *mut [i32; 2]).cast());
+    gdk_window_get_origin(gtk_widget_get_window(main), &mut left, &mut top);
+    gtk_widget_translate_coordinates(bar, main, gtk_widget_get_allocated_width(bar) / 2, gtk_widget_get_allocated_height(bar), &mut x, &mut y);
+    gtk_window_move(d, (left + x - size[0] / 2).max(0), top + y + 8);
+}
 // The first button agrees. A message has only that one.
 unsafe fn run(text: &str, buttons: &[&str], kind: Kind, field: P) -> bool {
     let (title, body) = parts(text);
@@ -80,8 +101,9 @@ unsafe fn run(text: &str, buttons: &[&str], kind: Kind, field: P) -> bool {
     gtk_window_set_resizable(d, 0);
     gtk_window_set_modal(d, 1);
     gtk_window_set_transient_for(d, WIN.get());
-    // In the middle of the window.
-    gtk_window_set_position(d, 4);
+    // What the settings ask stays in the middle, over them.
+    let page = !vault::page::open();
+    gtk_window_set_position(d, if page { 0 } else { 4 });
     let round = round(d);
     let card = gtk_box_new(1, 0);
     gtk_widget_set_name(card, if round { c"askcard".as_ptr() } else { c"asksquare".as_ptr() });
@@ -122,6 +144,10 @@ unsafe fn run(text: &str, buttons: &[&str], kind: Kind, field: P) -> bool {
         on(field, "activate", answer as P, &*data[0] as *const (P, i32) as usize);
     }
     gtk_box_pack_start(gtk_dialog_get_content_area(d), card, 0, 0, 0);
+    gtk_widget_show_all(card);
+    if page {
+        under_address(d);
+    }
     gtk_widget_show_all(d);
     gtk_widget_grab_focus(if field.is_null() { widgets[if kind == Kind::Plain { 0 } else { widgets.len() - 1 }] } else { field });
     let before = SINCE.replace((buttons.len() > 1).then(Instant::now));
