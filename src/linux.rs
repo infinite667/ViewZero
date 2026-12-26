@@ -617,6 +617,7 @@ unsafe fn start_engine() -> bool {
             keep_cookies(ctx);
         }
         on(ctx, "download-started", downloads::started as P, 0);
+        ext::run::engine(ctx);
         vault::page::apply_strict();
         shield::lists::check();
     }
@@ -1043,6 +1044,7 @@ pub fn run() {
     #ask button#askdanger { background-color:#b3364a; } #ask button#askdanger:hover { background-color:#c9465b; }
     #ask button#askno { background-color:#353043; } #ask button#askno:hover { background-color:#514561; }
     #ask button:focus { border-color:#d9d2ea; }
+    #toolbar #dotted { border-color:transparent; background-color:transparent; background-image:radial-gradient(circle at 76% 24%, #af86ff 3px, rgba(0,0,0,0) 4px); } #toolbar #dotted:hover { background-color:#3d3654; }
     #toolbar #recording { background-color:#c92a52; border-color:#c92a52; }
     #toolbar #address #count { color:#af86ff; font-weight:700; padding:0 12px 0 4px; }
     #notice { background-color:#14121b; border:1px solid #3d3654; } #notice box, #notice scrolledwindow, #notice viewport { background-color:#14121b; }
@@ -1174,6 +1176,7 @@ pub fn run() {
         menu::attach(more);
         let puzzle = icon_button("puzzle", "Extensions");
         on(puzzle, "clicked", menu::extensions as P, 0);
+        menu::PUZZLE.set(puzzle);
         gtk_box_pack_start(bar, puzzle, 0, 0, 0);
         extra::toolbar(tabs, bar);
         for (icon, tip, n) in [("download", "Downloads", 1), ("lock", "Vault", 2)] {
@@ -1303,8 +1306,10 @@ pub fn run() {
             update::check(false);
         }
         vault::page::name_profile();
+        ext::check();
         gtk_main();
         extra::quitting();
+        ext::run::save_now();
         shutdown();
         clear::leaving();
         gtk_widget_destroy(win);

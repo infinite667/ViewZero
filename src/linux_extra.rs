@@ -1025,15 +1025,19 @@ pub unsafe fn last_click(w: P) -> Option<Instant> {
     let manager = webkit_web_view_get_user_content_manager(w) as usize;
     CLICKS.with_borrow(|all| all.get(&manager).map(|c| c.0))
 }
-// Opens a small panel. A page that stands still is drawn again under it, because the engine leaves
-// black corners around the panel otherwise.
+// Opens a small panel.
 pub unsafe fn show_panel(panel: P) {
+    gtk_popover_popup(panel);
+    redraw();
+}
+// A page that stands still is drawn again under a panel that opens, grows or closes, because the
+// engine leaves black corners there otherwise.
+pub unsafe fn redraw() {
     unsafe extern "C" fn again(_: P) -> i32 {
         gtk_widget_queue_draw(WIN.get());
         0
     }
-    gtk_popover_popup(panel);
-    for after in [30, 120, 300] {
+    for after in [30, 120, 300, 700, 1500] {
         g_timeout_add(after, again, NIL);
     }
 }

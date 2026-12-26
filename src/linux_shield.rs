@@ -228,6 +228,7 @@ unsafe fn place(manager: usize, url: &str) {
     }
 }
 unsafe extern "C" fn loading(view: P, event: i32, _: P) {
+    ext::run::loading(view, event);
     let manager = manager_of(view);
     if event == 0 {
         // A new page starts from zero.
@@ -286,6 +287,7 @@ pub unsafe fn watch(view: P, url: &str) {
 pub unsafe fn forget(view: P) {
     let manager = manager_of(view);
     GUARDS.with_borrow_mut(|all| all.remove(&manager));
+    ext::run::forget(view, manager as P);
 }
 
 // ---- Reports from pages

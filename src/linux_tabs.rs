@@ -165,6 +165,7 @@ pub unsafe fn draw(b: &Browser) {
     }
     OPEN_TABS.with_borrow_mut(|o| *o = (b.tabs.iter().map(|t| t.label()).collect(), b.at));
     TAB_VIEWS.set(b.tabs.iter().map(|t| t.view.as_ref().map_or(0, |v| v.0 as usize)).collect());
+    ext::run::front_changed();
     SHOWN.with_borrow_mut(|s| {
         s.tabs = b.tabs.iter().map(|t| (t.key, t.pinned, t.muted, t.group)).collect();
         s.groups = b.groups.clone();

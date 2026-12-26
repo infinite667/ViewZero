@@ -5,6 +5,8 @@ use super::*;
 #[link(name = "gtk-3")]
 extern "C" {
     fn gtk_popover_new(relative: P) -> P;
+    fn gtk_widget_get_visible(w: P) -> i32;
+    fn gtk_label_set_ellipsize(l: P, how: i32);
     fn gtk_popover_popdown(p: P);
     fn gtk_popover_set_position(p: P, position: i32);
     fn gtk_separator_new(orientation: i32) -> P;
@@ -21,6 +23,9 @@ extern "C" {
 thread_local! {
     static MENU: Cell<P> = const { Cell::new(NIL) };
     static STORE: Cell<P> = const { Cell::new(NIL) };
+    static UNDER: Cell<P> = const { Cell::new(NIL) };
+    pub static PUZZLE: Cell<P> = const { Cell::new(NIL) };
+    static OFFER: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
     static ZOOM: Cell<P> = const { Cell::new(NIL) };
 }
 unsafe fn glyph(path: &str) -> P {
@@ -169,7 +174,20 @@ unsafe fn show_zoom() {
 }
 
 // Under the puzzle button, built anew each time so that it shows what is installed.
+// Something was added or updated while the panel was open.
+pub unsafe fn extensions_changed() {
+    let pop = STORE.get();
+    if !pop.is_null() && gtk_widget_get_visible(pop) != 0 {
+        extensions(UNDER.get(), NIL);
+    }
+}
+pub unsafe fn dot(on: bool) {
+    if !PUZZLE.get().is_null() {
+        gtk_widget_set_name(PUZZLE.get(), if on { c"dotted".as_ptr() } else { c"flat".as_ptr() });
+    }
+}
 pub unsafe extern "C" fn extensions(under: P, _: P) {
+    UNDER.set(under);
     let old = STORE.replace(NIL);
     if !old.is_null() {
         gtk_widget_destroy(old);
@@ -190,23 +208,71 @@ pub unsafe extern "C" fn extensions(under: P, _: P) {
         extra::show_panel(pop);
         return;
     }
+    let offer = extra::front_view().and_then(|v| ext::offered(&string(webkit_web_view_get_uri(v))));
     let all = ext::list();
+    if let Some(id) = offer.filter(|id| !all.iter().any(|e| e.id == *id)) {
+        OFFER.set(id);
+        let b = gtk_button_new_with_label(c"Add this extension to ViewZero".as_ptr());
+        gtk_widget_set_name(b, c"main".as_ptr());
+        on(b, "clicked", act as P, 42);
+        gtk_box_pack_start(list, b, 0, 0, 6);
+    }
+    let note = ext::note();
+    if !note.is_empty() {
+        text(list, &note, "keys", 0);
+    }
     if all.is_empty() {
-        text(list, "No extensions yet. Add them from the store.", "keys", 0);
+        text(list, "No extensions yet. Open one in the store,", "keys", 0);
+        text(list, "then press \"Add to ViewZero\" there.", "keys", 0);
+    }
+    // A long list scrolls inside the panel.
+    let cards = gtk_box_new(1, 0);
+    if all.len() > 5 {
+        let scroll = gtk_scrolled_window_new(NIL, NIL);
+        gtk_scrolled_window_set_policy(scroll, 2, 1);
+        gtk_widget_set_size_request(scroll, -1, 400);
+        gtk_container_add(scroll, cards);
+        gtk_box_pack_start(list, scroll, 0, 0, 0);
+    } else {
+        gtk_box_pack_start(list, cards, 0, 0, 0);
     }
     for (i, e) in all.iter().enumerate() {
+        let card = gtk_box_new(1, 6);
+        gtk_widget_set_name(card, c"card".as_ptr());
         let row = gtk_box_new(0, 8);
-        gtk_widget_set_name(row, c"card".as_ptr());
-        text(row, &e.name, "strong", 1);
-        for (label, code) in [(if e.on { "On" } else { "Off" }, 100 + i * 2), ("Remove", 101 + i * 2)] {
+        let title = text(row, &e.name, "strong", 1);
+        gtk_label_set_ellipsize(title, 3);
+        let small = |into: P, label: &str, what: usize| {
             let b = gtk_button_new_with_label(c(label).as_ptr());
-            on(b, "clicked", act as P, code);
-            gtk_box_pack_start(row, b, 0, 0, 0);
+            on(b, "clicked", act as P, 100 + i * 4 + what);
+            gtk_box_pack_start(into, b, 0, 0, 0);
+            b
+        };
+        let switch = small(row, if e.on { "On" } else { "Off" }, 0);
+        gtk_widget_set_name(switch, if e.on { c"main".as_ptr() } else { c"soft".as_ptr() });
+        gtk_box_pack_start(card, row, 0, 0, 0);
+        let row = gtk_box_new(0, 7);
+        if e.on && e.opens {
+            small(row, "Open", 2);
         }
-        gtk_box_pack_start(list, row, 0, 0, 3);
+        if e.on && e.options.is_some() {
+            small(row, "Settings", 3);
+        }
+        small(row, "Remove", 1);
+        text(row, &format!("Version {}", e.version), "keys", 0);
+        gtk_box_pack_start(card, row, 0, 0, 0);
+        gtk_box_pack_start(cards, card, 0, 0, 3);
     }
     line(list);
     item(list, "M3 6h12v10H3zM6 6V3h6v3", "Open Extension Store", "›", 41);
+    if !all.is_empty() {
+        let label = match ext::waiting() {
+            0 => "Look for updates".to_owned(),
+            1 => "Update 1 extension".to_owned(),
+            n => format!("Update {n} extensions"),
+        };
+        item(list, "M9 2v10M5 8l4 4 4-4M3 16h12", &label, "", 43);
+    }
     gtk_widget_show_all(list);
     extra::show_panel(pop);
 }
@@ -229,19 +295,34 @@ unsafe extern "C" fn act(_: P, code: P) {
     }
     if code >= 100 {
         gtk_popover_popdown(STORE.get());
-        if let Some(e) = ext::list().get((code - 100) / 2) {
-            if code % 2 == 0 {
-                ext::toggle(&e.id);
-            } else if ask::ask(&format!("Remove {}?\n\nIts saved settings are deleted too.", e.name), "Remove", "Cancel", ask::Kind::Danger) {
-                ext::remove(&e.id);
+        if let Some(e) = ext::list().get((code - 100) / 4) {
+            match (code - 100) % 4 {
+                0 => ext::toggle(&e.id),
+                2 => ext::run::click(&e.id, UNDER.get()),
+                3 => ext::run::window(&e.id, e.options.as_deref().unwrap_or("")),
+                _ => {
+                    if ask::ask(&format!("Remove {}?\n\nIts saved settings are deleted too.", e.name), "Remove", "Cancel", ask::Kind::Danger) {
+                        ext::remove(&e.id);
+                    }
+                }
             }
         }
+        return;
+    }
+    if code == 43 {
+        ext::update();
+        extensions(UNDER.get(), NIL);
+        return;
+    }
+    if code == 42 {
+        gtk_popover_popdown(STORE.get());
+        ext::add(&OFFER.take());
         return;
     }
     if code == 40 || code == 41 {
         gtk_popover_popdown(STORE.get());
         if code == 41 {
-            dispatch(Event::Open("https://chromewebstore.google.com/".into()));
+            dispatch(Event::Open("https://chromewebstore.google.com/category/extensions".into()));
         }
         return;
     }

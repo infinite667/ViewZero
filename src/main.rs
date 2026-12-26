@@ -15,6 +15,8 @@ mod convert;
 #[cfg(any(windows, target_os = "linux"))]
 mod exports;
 #[cfg(any(windows, target_os = "linux"))]
+mod addons;
+#[cfg(any(windows, target_os = "linux"))]
 mod filters;
 #[cfg(any(windows, target_os = "linux"))]
 mod matching;
