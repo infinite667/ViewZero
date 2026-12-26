@@ -8,6 +8,10 @@ mod groups;
 pub use groups::{Do, Group, Session};
 #[cfg(not(any(windows, target_os = "linux")))]
 pub struct Group;
+#[path = "local.rs"]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub mod local;
+pub use local::opens;
 
 pub fn private() -> bool {
     static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -45,6 +49,10 @@ pub fn allowed(s: &str) -> bool {
 }
 
 pub fn resolve(input: &str) -> Option<String> {
+    #[cfg(not(target_os = "macos"))]
+    if let Some(file) = local::address(input) {
+        return Some(file);
+    }
     let s = input.trim();
     if !clean(s) {
         return None;
@@ -210,6 +218,9 @@ impl Tab {
         if self.url.is_empty() {
             return "New tab".into();
         }
+        if self.title.is_empty() && local::local(&self.url) {
+            return local::name(&self.url);
+        }
         let host = Url::parse(&self.url)
             .ok()
             .and_then(|u| u.host_str().map(String::from))
@@ -273,7 +284,7 @@ impl Browser {
     fn close(&mut self, n: usize) {
         let tab = self.tabs.remove(n);
         let front = n == self.at;
-        if allowed(&tab.url) {
+        if opens(&tab.url) {
             self.closed.push(tab.url.clone());
             if self.closed.len() > 25 {
                 self.closed.remove(0);
@@ -350,7 +361,7 @@ impl Browser {
                 }
             }
             Event::Open(s) => {
-                if !allowed(&s) {
+                if !opens(&s) {
                     return;
                 }
                 self.tabs.push(Tab::blank());
@@ -499,7 +510,7 @@ impl Browser {
                     return;
                 };
                 let mut url = url;
-                if !allowed(&url) {
+                if !opens(&url) {
                     if url.starts_with("view-source:") || t.view.is_none() || t.error.is_some() || t.url.is_empty() {
                         return;
                     }
@@ -597,7 +608,7 @@ impl Browser {
                 update = false;
                 // Name the address that failed, not the page that was open before it.
                 if let Some((_, url)) = error {
-                    if allowed(&url) && t.url != url {
+                    if opens(&url) && t.url != url {
                         t.url = url;
                         t.title.clear();
                         update = i == self.at;

@@ -180,7 +180,7 @@ fn entry(app: &Path) -> String {
     format!(
         "[Desktop Entry]\nType=Application\nName=ViewZero\nComment=ViewZero web browser\n\
          Exec=\"{0}\" %u\nIcon=viewzero\nCategories=Network;WebBrowser;\n\
-         MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;\nTerminal=false\n\
+         MimeType=text/html;application/xhtml+xml;application/pdf;application/xml;text/xml;image/svg+xml;image/webp;image/png;image/jpeg;image/gif;x-scheme-handler/http;x-scheme-handler/https;\nTerminal=false\n\
          Actions=Private;Remove;\n\n\
          [Desktop Action Private]\nName=New private window\nExec=\"{0}\" --private\n\n\
          [Desktop Action Remove]\nName=Remove ViewZero\nExec=\"{1}\"\n",

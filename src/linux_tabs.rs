@@ -29,9 +29,19 @@ extern "C" {
     fn gtk_popover_set_position(p: P, position: i32);
     fn gtk_popover_popdown(p: P);
     fn gtk_gesture_drag_new(w: P) -> P;
+    fn gtk_scrolled_window_new(horizontal: P, vertical: P) -> P;
+    fn gtk_scrolled_window_set_policy(s: P, horizontal: i32, vertical: i32);
+    fn gtk_scrolled_window_get_hadjustment(s: P) -> P;
+    fn gtk_adjustment_clamp_page(a: P, from: f64, to: f64);
+    fn gtk_scrolled_window_set_propagate_natural_width(s: P, on: i32);
+    fn gtk_widget_get_preferred_width(w: P, minimum: *mut i32, natural: *mut i32);
     fn gtk_gesture_set_state(gesture: P, state: i32) -> i32;
     fn gtk_event_controller_set_propagation_phase(controller: P, phase: i32);
     fn gtk_event_controller_get_widget(controller: P) -> P;
+}
+#[link(name = "glib-2.0")]
+extern "C" {
+    fn g_timeout_add(ms: u32, f: unsafe extern "C" fn(P) -> i32, data: P) -> u32;
 }
 #[link(name = "gobject-2.0")]
 extern "C" {
@@ -153,9 +163,51 @@ unsafe extern "C" fn chip_pressed(chip: P, e: P, id: P) -> i32 {
     group_menu(chip, id as u32);
     1
 }
+thread_local! {
+    static TITLEBAR: Cell<P> = const { Cell::new(NIL) };
+    static WIDTH: Cell<i32> = const { Cell::new(0) };
+    static WAITING: Cell<bool> = const { Cell::new(false) };
+    // The place of the row and the tab in front.
+    static ROOM: Cell<P> = const { Cell::new(NIL) };
+    static FRONT: Cell<P> = const { Cell::new(NIL) };
+}
+unsafe extern "C" fn fit(_: P) -> i32 {
+    WAITING.set(false);
+    dispatch(Event::Refresh);
+    0
+}
+// The tabs share the new width a moment after the window has another size.
+unsafe extern "C" fn sized(bar: P, _: P, _: P) {
+    let wide = gtk_widget_get_allocated_width(bar);
+    if WIDTH.replace(wide) != wide && !WAITING.replace(true) {
+        g_timeout_add(60, fit, NIL);
+    }
+}
+// Holds the row in the title bar. It gets as much room as there is and asks for none.
+pub unsafe fn hold(bar: P, strip: P) -> P {
+    TITLEBAR.set(bar);
+    on(bar, "size-allocate", sized as P, 0);
+    let room = gtk_scrolled_window_new(NIL, NIL);
+    // 3 is "no bar, but it can be narrower", 2 is never.
+    gtk_scrolled_window_set_policy(room, 3, 2);
+    gtk_scrolled_window_set_propagate_natural_width(room, 1);
+    gtk_container_add(room, strip);
+    ROOM.set(room);
+    room
+}
+// With very many tabs, the one in front stays in sight.
+unsafe extern "C" fn bring(_: P) -> i32 {
+    let (tab, mut x, mut y) = (FRONT.get(), 0, 0);
+    if !tab.is_null() && gtk_widget_translate_coordinates(tab, TABS.get(), 0, 0, &mut x, &mut y) != 0 {
+        let end = x + gtk_widget_get_allocated_width(tab);
+        gtk_adjustment_clamp_page(gtk_scrolled_window_get_hadjustment(ROOM.get()), x.into(), end.into());
+    }
+    0
+}
 pub unsafe fn draw(b: &Browser) {
     let vertical = panels::vertical();
     let side = SIDE.get();
+    FRONT.set(NIL);
     gtk_container_foreach(side, remove, NIL);
     gtk_container_foreach(TABS.get(), remove, NIL);
     gtk_widget_set_visible(side, vertical as i32);
@@ -171,8 +223,12 @@ pub unsafe fn draw(b: &Browser) {
         s.groups = b.groups.clone();
     });
     // Tabs share the row, as on Windows.
-    let window = (f64::from(gtk_widget_get_allocated_width(WIN.get())) / scale()) as i32;
-    let row = if window > 500 { window - 190 } else { 900 };
+    let window = (f64::from(WIDTH.get()) / scale()) as i32;
+    // The row is empty now, so this is what the buttons beside it need.
+    let mut beside = 0;
+    gtk_widget_get_preferred_width(TITLEBAR.get(), &mut beside, std::ptr::null_mut());
+    let beside = (f64::from(beside) / scale()) as i32 + 46 + 3 * b.tabs.len() as i32;
+    let row = if window > 500 { window - beside } else { 900 };
     let pinned = b.tabs.iter().filter(|t| t.pinned).count() as i32;
     let shared = (0..b.tabs.len()).filter(|i| !b.tabs[*i].pinned && !b.folded(*i)).count() as i32;
     let wide = ((row - pinned * 45 - b.groups.len() as i32 * 90) / shared.max(1)).clamp(76, 225);
@@ -198,6 +254,9 @@ pub unsafe fn draw(b: &Browser) {
             continue;
         }
         let tab = gtk_box_new(0, 0);
+        if i == b.at && !vertical {
+            FRONT.set(tab);
+        }
         gtk_widget_set_name(tab, if i == b.at { c"front".as_ptr() } else { c"tab".as_ptr() });
         if let Some(g) = group {
             class(tab, &format!("g{}", g.color % 8));
@@ -255,6 +314,7 @@ pub unsafe fn draw(b: &Browser) {
     on(new, "clicked", click as P, 4);
     gtk_box_pack_start(strip, new, 0, 0, 0);
     gtk_widget_show_all(strip);
+    g_timeout_add(30, bring, NIL);
 }
 // ---- The menu of a tab
 unsafe extern "C" fn picked(_: P, n: P) {
@@ -382,7 +442,7 @@ unsafe fn group_menu(chip: P, id: u32) {
     }
     // It hangs on a part that stays, because the name of the group is drawn again.
     let vertical = panels::vertical();
-    let base = if vertical { SIDE.get() } else { gtk_widget_get_parent(TABS.get()) };
+    let base = if vertical { SIDE.get() } else { TITLEBAR.get() };
     let (mut x, mut y) = (0, 0);
     gtk_widget_translate_coordinates(chip, base, 0, 0, &mut x, &mut y);
     let width = gtk_widget_get_allocated_width(chip);

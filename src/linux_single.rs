@@ -33,7 +33,7 @@ fn receive(listener: &UnixListener, open: impl Fn(String)) {
             continue;
         }
         // A line cut short is not an address.
-        let Some(url) = line.strip_suffix('\n').filter(|u| allowed(u)) else { continue };
+        let Some(url) = line.strip_suffix('\n').filter(|u| opens(u)) else { continue };
         open(url.into());
         let _ = from.write_all(b"ok");
     }

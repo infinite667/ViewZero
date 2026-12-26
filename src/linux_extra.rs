@@ -117,6 +117,7 @@ extern "C" {
     fn webkit_context_menu_item_new_from_gaction(action: P, label: Str, target: P) -> P;
     fn webkit_context_menu_item_new_separator() -> P;
     fn webkit_navigation_action_is_user_gesture(a: P) -> i32;
+    fn webkit_navigation_action_get_navigation_type(a: P) -> i32;
     fn webkit_policy_error_quark() -> u32;
     fn webkit_network_error_quark() -> u32;
     fn webkit_user_content_manager_new() -> P;
@@ -201,7 +202,7 @@ unsafe extern "C" fn open_popup(w: P, action: P, id: P) -> P {
     let from = string(webkit_web_view_get_uri(w));
     let choice = sites::of(&from, "popups");
     let free = choice == Some(true);
-    if choice == Some(false) || !(free || webkit_navigation_action_is_user_gesture(action) != 0) || !(allowed(&url) || blank) {
+    if choice == Some(false) || !(free || webkit_navigation_action_is_user_gesture(action) != 0) || !(allowed(&url) || blank || local(&url) && local(&from)) {
         return NIL;
     }
     let manager = webkit_web_view_get_user_content_manager(w) as usize;
@@ -230,6 +231,7 @@ unsafe extern "C" fn open_popup(w: P, action: P, id: P) -> P {
         return NIL;
     }
     let view = new_view(w);
+    BORN.with_borrow_mut(|p| p.insert(view as usize));
     if verdict == rules::NewTab::Watch {
         DOUBT.with_borrow_mut(|d| d.insert(view as usize, (Instant::now(), from.clone(), frame)));
     }
@@ -239,6 +241,24 @@ unsafe extern "C" fn open_popup(w: P, action: P, id: P) -> P {
     OPENERS.with_borrow_mut(|o| o.opened(w as usize, from.clone()));
     dispatch(Event::Popup(Popup { url, opener: id as u64, behind: false, from, view }));
     view
+}
+thread_local! { static BORN: RefCell<HashSet<usize>> = RefCell::default(); }
+extern "C" {
+    fn webkit_web_view_get_back_forward_list(w: P) -> P;
+    fn webkit_back_forward_list_get_current_item(l: P) -> P;
+}
+// A link that opened a tab only for a download leaves nothing in it, so the tab closes, as on Windows.
+pub unsafe fn close_empty(w: P) {
+    let opened = BORN.with_borrow_mut(|p| p.remove(&(w as usize)));
+    if opened && webkit_back_forward_list_get_current_item(webkit_web_view_get_back_forward_list(w)).is_null() {
+        g_idle_add(close_view, w);
+    }
+}
+unsafe extern "C" fn close_view(w: P) -> i32 {
+    if let Some(i) = TAB_VIEWS.with_borrow(|v| v.iter().position(|v| *v == w as usize)) {
+        command(CloseAt(i));
+    }
+    0
 }
 // Each view has settings and a content manager of its own, so that every site can have its own
 // rules. A related view keeps the link to the page that opened it. Sign-in windows need it.
@@ -340,7 +360,7 @@ unsafe extern "C" fn loading(w: P, stage: i32, id: P) {
         TYPED.with_borrow_mut(|t| t.remove(&(w as usize)));
         dispatch(Event::Broken(id as u64, None));
         let url = string(webkit_web_view_get_uri(w));
-        if allowed(&url) {
+        if opens(&url) {
             dispatch(Event::Source(id as u64, url));
         }
     }
@@ -439,7 +459,7 @@ unsafe extern "C" fn choose(_: P, data: P) {
                 string(webkit_web_view_get_uri(page()))
             };
             let host = rules::hostname(&url);
-            if allowed(&before) && rules::hostname(&before) != host {
+            if opens(&before) && rules::hostname(&before) != host {
                 dispatch(Event::Restore(CURRENT_ID.get(), before));
             } else if !page().is_null() && webkit_web_view_can_go_back(page()) != 0 {
                 command(Back);
@@ -494,6 +514,11 @@ pub unsafe fn no_article() {
     toast("There is no article on this page to read");
 }
 
+// A file on this PC opens because the person or another file asks for it, never for a website.
+pub unsafe fn to_file(w: P, action: P) -> bool {
+    // 2 is back or forward, 3 is reload.
+    local(&string(webkit_web_view_get_uri(w))) || matches!(webkit_navigation_action_get_navigation_type(action), 2 | 3)
+}
 pub unsafe fn clicked(action: P) -> bool {
     webkit_navigation_action_is_user_gesture(action) != 0
 }
@@ -549,7 +574,7 @@ pub unsafe fn tool(i: usize) {
     match i {
         0 => {
             let url = ADDRESS.with_borrow(|a| a.clone());
-            if !private() && allowed(&url) && !mark(&url) {
+            if !private() && opens(&url) && !mark(&url) {
                 alert("The bookmark could not be saved.");
             }
             name_bookmark(&url, &string(webkit_web_view_get_title(w)));
@@ -690,7 +715,7 @@ pub unsafe fn address_buttons(address: P) {
     gtk_box_pack_start(address, key, 0, 0, 0);
 }
 pub unsafe fn mark_address(url: &str, home: bool) {
-    let page = !home && allowed(url);
+    let page = !home && opens(url);
     let saved = page && marks().iter().any(|m| m == url);
     if LIT.replace(Some(saved)) != Some(saved) {
         let image = art::icon(if saved { "starred" } else { "star" });
@@ -698,7 +723,7 @@ pub unsafe fn mark_address(url: &str, home: bool) {
         gtk_button_set_image(STAR.get(), image);
     }
     gtk_widget_set_visible(STAR.get(), (page && !private()) as i32);
-    sites::mark(url, page);
+    sites::mark(url, page && allowed(url));
     vault::logins::recommend();
     gtk_widget_set_visible(KEY.get(), (!home && vault::key()) as i32);
 }

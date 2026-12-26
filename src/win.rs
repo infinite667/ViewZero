@@ -167,9 +167,7 @@ pub struct View {
 }
 impl Drop for View {
     fn drop(&mut self) {
-        unsafe {
-            let _ = self.ctrl.Close();
-        }
+        actions::close(self.id, &self.ctrl);
     }
 }
 impl View {
@@ -304,7 +302,7 @@ impl View {
             &mut token,
         )?;
         let v = w.cast::<ICoreWebView2_18>()?;
-        actions::install(&v)?;
+        actions::install(&v, self.id)?;
         let shield = self.shield.clone();
         w.add_NavigationCompleted(
             &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
@@ -1338,7 +1336,7 @@ pub fn run() {
             CoUninitialize();
             return;
         }
-        if !std::env::args_os().any(|a| a == "--open") {
+        if site::requested().is_none() {
             darkus::early();
             dark_menus();
         }
@@ -1461,6 +1459,9 @@ pub fn run() {
         extension::check();
         if let Some(old) = notes::updated() {
             panel::notes(old);
+        }
+        if let Some(Err(name)) = site::asked() {
+            question::tell(&crate::browser::local::refusal(&name));
         }
         actions::metrics();
         let mut msg = MSG::default();

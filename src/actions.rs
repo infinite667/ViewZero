@@ -141,6 +141,7 @@ pub fn screenshot() {
     }
 }
 struct Transfer {
+    tab: u64,
     op: ICoreWebView2DownloadOperation,
     at: Instant,
     bytes: i64,
@@ -158,30 +159,83 @@ thread_local! {
     static DONE:RefCell<Vec<String>>=const{RefCell::new(vec![])};
     // A file finished that the person has not looked at yet.
     pub static FRESH:Cell<bool>=const{Cell::new(false)};
-    static SAVE:RefCell<Vec<(ICoreWebView2DownloadStartingEventArgs,ICoreWebView2Deferral)>>=const{RefCell::new(vec![])};
+    static SAVE:RefCell<Vec<(ICoreWebView2DownloadStartingEventArgs,ICoreWebView2Deferral,u64)>>=const{RefCell::new(vec![])};
+    // Tabs whose download waits for the person to choose a place.
+    static ASKING:RefCell<Vec<u64>>=const{RefCell::new(vec![])};
+    // Pages of closed tabs that still download something.
+    static PARKED:RefCell<Vec<(u64,ICoreWebView2Controller)>>=const{RefCell::new(vec![])};
 }
-pub unsafe fn install(w: &ICoreWebView2_18) -> WinResult<()> {
+pub unsafe fn install(w: &ICoreWebView2_18, tab: u64) -> WinResult<()> {
     let mut token = 0;
     w.add_DownloadStarting(
-        &DownloadStartingEventHandler::create(Box::new(|_, args| {
+        &DownloadStartingEventHandler::create(Box::new(move |_, args| {
             if let Some(a) = args {
                 // ViewZero shows downloads itself, so the list of the engine stays away.
                 a.SetHandled(true)?;
                 let def = a.GetDeferral()?;
-                SAVE.with_borrow_mut(|q| q.push((a, def)));
+                SAVE.with_borrow_mut(|q| q.push((a, def, tab)));
                 PostMessageW(hwnd(), WM_APP + 2, 0, 0);
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    // The engine opens its own empty list when a tab that began a download closes.
+    let list = w.cast::<ICoreWebView2_9>()?;
+    list.SetDefaultDownloadDialogMargin(windows::Win32::Foundation::POINT { x: 30_000, y: 30_000 })?;
+    list.add_IsDefaultDownloadDialogOpenChanged(
+        &IsDefaultDownloadDialogOpenChangedEventHandler::create(Box::new(|w, _| {
+            if let Some(w) = w {
+                let w = w.cast::<ICoreWebView2_9>()?;
+                let mut open = windows::core::BOOL::default();
+                w.IsDefaultDownloadDialogOpen(&mut open)?;
+                if open.as_bool() {
+                    w.CloseDefaultDownloadDialog()?;
+                }
             }
             Ok(())
         })),
         &mut token,
     )
 }
+// The engine loses touch with a download when its page is closed: the file arrives, but nobody
+// hears of it and the buttons do nothing. Many links open a tab only for the download.
+fn holds(tab: u64) -> bool {
+    SAVE.with_borrow(|q| q.iter().any(|s| s.2 == tab))
+        || ASKING.with_borrow(|q| q.contains(&tab))
+        || JOBS.with_borrow(|q| q.iter().any(|j| j.tab == tab))
+}
+// Closes the page of a tab, or keeps it out of sight and silent until its downloads are done.
+pub fn close(tab: u64, page: &ICoreWebView2Controller) {
+    unsafe {
+        if !holds(tab) {
+            let _ = page.Close();
+            return;
+        }
+        let _ = page.SetIsVisible(false);
+        if let Ok(w) = page.CoreWebView2() {
+            let _ = w.Settings().and_then(|s| s.SetAreDefaultScriptDialogsEnabled(false));
+            let _ = w.cast::<ICoreWebView2_8>().and_then(|w| w.SetIsMuted(true));
+            let _ = w.Navigate(windows::core::w!("about:blank"));
+        }
+    }
+    PARKED.with_borrow_mut(|p| p.push((tab, page.clone())));
+}
+fn release(all: bool) {
+    let done: Vec<_> = PARKED.with_borrow_mut(|p| p.extract_if(.., |(tab, _)| all || !holds(*tab)).collect());
+    for (_, page) in done {
+        let _ = unsafe { page.Close() };
+    }
+}
+pub fn shutdown() {
+    release(true);
+}
 unsafe fn path(op: &ICoreWebView2DownloadOperation) -> String {
     let mut p = PWSTR::null();
     let _ = op.ResultFilePath(&mut p);
     take_pwstr(p)
 }
-unsafe fn start(a: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<bool> {
+unsafe fn start(a: &ICoreWebView2DownloadStartingEventArgs, tab: u64) -> WinResult<bool> {
     let op = a.DownloadOperation()?;
     let mut p = PWSTR::null();
     a.ResultFilePath(&mut p)?;
@@ -214,6 +268,7 @@ unsafe fn start(a: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<bool> {
     )?;
     JOBS.with_borrow_mut(|q| {
         q.push(Transfer {
+            tab,
             op,
             at: Instant::now(),
             bytes: 0,
@@ -223,11 +278,14 @@ unsafe fn start(a: &ICoreWebView2DownloadStartingEventArgs) -> WinResult<bool> {
     Ok(true)
 }
 pub unsafe fn process() {
-    for (a, d) in SAVE.take() {
-        if !start(&a).unwrap_or(false) {
+    let new = SAVE.take();
+    ASKING.with_borrow_mut(|q| q.extend(new.iter().map(|n| n.2)));
+    for (a, d, tab) in new {
+        if !start(&a, tab).unwrap_or(false) {
             let _ = a.SetCancel(true);
         }
         let _ = d.Complete();
+        ASKING.with_borrow_mut(|q| q.iter().position(|t| *t == tab).map(|i| q.remove(i)));
     }
     SetTimer(hwnd(), TICK, 400, None);
     redraw();
@@ -256,6 +314,7 @@ pub fn trim() {
     if left == 0 {
         unsafe { KillTimer(hwnd(), TICK) };
     }
+    release(false);
     for file in ended {
         store::record("downloads", &file);
         FRESH.set(true);
@@ -364,9 +423,16 @@ pub fn control(i: usize, cancel: bool) {
         unsafe {
             let mut can = windows::core::BOOL::default();
             let _ = op.CanResume(&mut can);
-            let _ = if cancel {
-                op.Cancel()
-            } else if can.as_bool() {
+            if cancel {
+                let _ = op.Cancel();
+                let mut s = COREWEBVIEW2_DOWNLOAD_STATE::default();
+                // It leaves the list at once, unless it was complete already.
+                if op.State(&mut s).is_err() || s != COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                    JOBS.with_borrow_mut(|q| q.retain(|j| j.op != op));
+                }
+                return trim();
+            }
+            let _ = if can.as_bool() {
                 op.Resume()
             } else {
                 op.Pause()

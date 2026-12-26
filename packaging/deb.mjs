@@ -23,7 +23,7 @@ Name=ViewZero
 Exec=viewzero %u
 Icon=viewzero
 Categories=Network;WebBrowser;
-MimeType=text/html;x-scheme-handler/http;x-scheme-handler/https;
+MimeType=text/html;application/xhtml+xml;application/pdf;application/xml;text/xml;image/svg+xml;image/webp;image/png;image/jpeg;image/gif;x-scheme-handler/http;x-scheme-handler/https;
 Terminal=false
 Actions=Private;
 

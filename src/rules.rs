@@ -145,7 +145,6 @@ pub use ports::*;
 #[cfg(any(not(windows), test))]
 mod ports {
     use super::*;
-    use crate::browser::allowed;
     use std::{
         collections::{HashMap, HashSet},
         time::Instant,
@@ -247,7 +246,7 @@ mod ports {
     }
     pub fn marks(text: &str) -> Vec<String> {
         text.lines()
-            .filter(|s| allowed(s))
+            .filter(|s| crate::browser::opens(s))
             .map(String::from)
             .collect()
     }

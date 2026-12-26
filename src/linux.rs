@@ -1,5 +1,5 @@
 // GTK 3 and WebKitGTK 4.1. All objects and callbacks stay on the GTK thread.
-use crate::browser::{Command::*, *};
+use crate::browser::{local::{self, local}, Command::*, *};
 use std::{
     cell::Cell,
     ffi::{c_char, c_void, CStr, CString},
@@ -104,6 +104,7 @@ extern "C" {
     fn g_get_user_data_dir() -> Str;
     fn g_free(p: P);
     fn g_timeout_add_seconds(s: u32, f: unsafe extern "C" fn(P) -> i32, data: P) -> u32;
+    fn g_idle_add(f: unsafe extern "C" fn(P) -> i32, data: P) -> u32;
     fn g_date_time_new_now_local() -> P;
     fn g_date_time_format(t: P, format: Str) -> *mut c_char;
     fn g_date_time_unref(t: P);
@@ -363,7 +364,7 @@ unsafe fn on(w: P, name: &str, cb: P, data: usize) {
 }
 unsafe extern "C" fn source(w: P, _: P, id: P) {
     let s = string(webkit_web_view_get_uri(w));
-    if allowed(&s) || s == "about:blank" {
+    if opens(&s) || s == "about:blank" {
         dispatch(Event::Source(id as u64, s));
     }
 }
@@ -399,7 +400,7 @@ unsafe extern "C" fn policy(w: P, d: P, kind: i32, id: P) -> i32 {
             // An address that this view was told to open is the page itself. Upgrade it
             // before anything is sent. Links are upgraded when they start loading.
             let main = kind == 0 && url == string(webkit_web_view_get_uri(w));
-            (allowed(&url) || url == "about:blank")
+            (allowed(&url) || url == "about:blank" || local(&url) && extra::to_file(w, action))
                 && !extra::doubtful(w, id as u64, &url)
                 && !(main && extra::redirect(w, id as u64, &url))
         }
@@ -679,9 +680,18 @@ pub fn focus() {
         gtk_editable_select_region(EDIT.get(), 0, -1)
     }
 }
-// A web address given at start, as when another app opens a link.
+// An address or a file given at start, as when another app opens it.
 pub fn requested() -> Option<String> {
-    std::env::args().skip(1).find(|a| allowed(a))
+    asked()?.ok()
+}
+unsafe extern "C" fn cannot_show(name: P) -> i32 {
+    ask::tell(&local::refusal(&Box::from_raw(name.cast::<String>())));
+    0
+}
+// Err names a file that no browser can show.
+pub fn asked() -> Option<Result<String, String>> {
+    static ASKED: std::sync::OnceLock<Option<Result<String, String>>> = std::sync::OnceLock::new();
+    ASKED.get_or_init(|| local::wanted(std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()))).clone()
 }
 // Only one window of a profile reopens and saves the tabs, as on Windows. Others, and a window
 // opened for a link, would copy every tab and then save over them.
@@ -1092,6 +1102,7 @@ pub fn run() {
     #find button { min-width:24px; min-height:24px; padding:2px 6px; border:none; background-color:#353043; }
     #find entry { min-height:28px; background-color:#101016; border:1px solid #2a2734; }
     * { font-family: "Segoe UI","Open Sans","Noto Sans",sans-serif; font-size:13px; }
+    #titlebar scrolledwindow, #titlebar viewport { background:none; border:none; } #titlebar undershoot, #titlebar overshoot { background:none; }
     #titlebar #tab, #titlebar #front { min-height:32px; margin:0; }
     #titlebar #front { background-image:linear-gradient(#af86ff,#af86ff); background-size:32px 3px; background-position:center bottom; background-repeat:no-repeat; border:none; }
     #toolbar #address { background-color:#101016; border:1px solid #2a2734; border-radius:14px; min-height:34px; }
@@ -1143,7 +1154,8 @@ pub fn run() {
         TABS.set(strip);
         // An empty title keeps the strip at the left edge.
         gtk_header_bar_set_custom_title(tabs, gtk_box_new(0, 0));
-        gtk_header_bar_pack_start(tabs, strip);
+        // Many tabs never make the window wider than the screen.
+        gtk_header_bar_pack_start(tabs, self::tabs::hold(tabs, strip));
         draw_outline(tabs, true);
         gtk_window_set_titlebar(win, tabs);
         let bar = gtk_box_new(0, 5);
@@ -1322,6 +1334,9 @@ pub fn run() {
         }
         vault::page::name_profile();
         ext::check();
+        if let Some(Err(name)) = asked() {
+            g_idle_add(cannot_show, Box::into_raw(Box::new(name)).cast());
+        }
         gtk_main();
         extra::quitting();
         ext::run::save_now();

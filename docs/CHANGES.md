@@ -2,6 +2,13 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.8
+
+- Files on your PC: Web pages, PDF files, pictures, text, music and videos from your PC now open in ViewZero. Choose ViewZero under "Open with" in File Explorer, or type the place of the file in the address bar. Before, nothing happened. A kind of file that ViewZero cannot show now gets a clear message.
+- Bug fix, downloads: A download from a link that opens its own tab stayed at 100% in the list, and Pause and Cancel did nothing. The list now follows every download to its end, and both buttons work. The same goes when you close the tab while it downloads.
+- Bug fix, second downloads window: With such a link, an empty downloads window of Microsoft Edge appeared as well. It is gone.
+- Linux rework: Thanks to our collaborators and contributors, we reworked most of ViewZero for Linux and gave it the features of the Windows version.
+
 ## 0.5.7
 
 - Bug fix, ads on video sites: Some sites opened an ad in a new tab when you clicked on a video or on the next episode. They borrowed your click inside the player for the page around it. ViewZero now recognises this and stops the ad. The same goes for ads that open when you click on an empty place, or from the player itself.

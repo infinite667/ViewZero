@@ -26,11 +26,6 @@ pub unsafe fn image(w: u32, h: u32, body: &str) -> P {
     g_object_unref(loader);
     image
 }
-// A photo in a circle, for the About page.
-pub unsafe fn portrait(photo: &[u8]) -> P {
-    let data = crate::addons::base64(photo);
-    image(58, 58, &format!(r##"<defs><clipPath id="c"><circle cx="29" cy="29" r="26"/></clipPath></defs><circle cx="29" cy="29" r="29" fill="#fff" fill-opacity="0.4"/><image x="3" y="3" width="52" height="52" clip-path="url(#c)" xlink:href="data:image/jpeg;base64,{data}"/>"##))
-}
 // Toolbar icons: thin lines, like the Segoe icons on Windows.
 pub unsafe fn icon(name: &str) -> P {
     let path = match name {

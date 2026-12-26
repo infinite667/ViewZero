@@ -218,7 +218,7 @@ pub fn mute(view: P, on: bool) {
 }
 // The address a view is about to show. An empty tab keeps what it was given.
 unsafe fn place(manager: usize, url: &str) {
-    if allowed(url) {
+    if opens(url) {
         GUARDS.with_borrow_mut(|all| {
             if let Some(g) = all.get_mut(&manager) {
                 (g.url, g.host) = (url.into(), crate::rules::hostname(url));

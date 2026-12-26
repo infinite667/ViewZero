@@ -171,6 +171,9 @@ unsafe extern "C" fn destination(d: P, suggested: Str, _: P) -> i32 {
     let uri = g_filename_to_uri(c(&path.to_string_lossy()).as_ptr(), std::ptr::null(), NIL);
     webkit_download_set_destination(d, uri);
     g_free(uri.cast());
+    if !page.is_null() {
+        extra::close_empty(page);
+    }
     ITEMS.with_borrow_mut(|items| {
         if let Some(i) = items.iter_mut().find(|i| i.download == d) {
             i.file = Some(path);

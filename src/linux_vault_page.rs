@@ -287,7 +287,7 @@ unsafe fn draw() {
     let icon = STATE.with_borrow(|s| s.icon);
     gtk_container_foreach(icon, remove, NIL);
     if NAV[at].0 == "About" {
-        pages::people(icon);
+        pages::donate(icon);
     } else {
         // The soft circles behind the icon, as on Windows.
         let circles: String = (0..7).map(|i| format!(r##"<rect x="{}" y="0" width="{}" height="68" rx="34" fill="#fff" fill-opacity="0.035"/>"##, i * 10, 132 - i * 10)).collect();

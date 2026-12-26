@@ -100,31 +100,6 @@ impl Canvas {
         gp::GdipSetSmoothingMode(g, gp::SmoothingModeAntiAlias);
         Self { g, dc }
     }
-    // A JPEG or PNG, cut to a circle.
-    pub(super) unsafe fn portrait(&self, r: RECT, data: &[u8]) {
-        let stream = SHCreateMemStream(data.as_ptr(), data.len() as u32);
-        if stream.is_null() {
-            return;
-        }
-        let stream = IStream::from_raw(stream);
-        let mut photo = null_mut();
-        if gp::GdipLoadImageFromStream(stream.as_raw(), &mut photo) != 0 {
-            return;
-        }
-        let (x, y, size) = (r.left as f32, r.top as f32, (r.right - r.left) as f32);
-        let mut width = 0;
-        gp::GdipGetImageWidth(photo, &mut width);
-        let mut brush = null_mut();
-        if gp::GdipCreateTexture(photo, gp::WrapModeTile, &mut brush) == 0 {
-            let scale = size / width.max(1) as f32;
-            gp::GdipSetInterpolationMode(self.g, gp::InterpolationModeHighQualityBicubic);
-            gp::GdipTranslateTextureTransform(brush, x, y, gp::MatrixOrderPrepend);
-            gp::GdipScaleTextureTransform(brush, scale, scale, gp::MatrixOrderPrepend);
-            gp::GdipFillEllipse(self.g, brush.cast(), x, y, size, size);
-            gp::GdipDeleteBrush(brush.cast());
-        }
-        gp::GdipDisposeImage(photo);
-    }
     pub(super) unsafe fn panel(&self, r: RECT, radius: i32, color: u32) {
         let (x, y, w, h) = (
             r.left as f32,
@@ -771,6 +746,9 @@ impl Screen {
                 } else if self.err.is_some() || site::blank(&self.url) {
                     // No padlock for a page that never opened.
                     0xe946
+                } else if !allowed(&self.url) {
+                    // A file on this PC.
+                    0xe7c3
                 } else {
                     0xe72e
                 },

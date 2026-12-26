@@ -58,27 +58,13 @@ pub fn visited(url: &str, title: &str) {
 // The same lines as under the titles on Windows.
 // Opens in a new tab, so ViewZero sees nothing of the payment.
 const DONATE: &str = "https://www.paypal.com/paypalme/muratox667";
-// The people on the About page, from the right: their page, their name and their picture.
-const AUTHORS: [(&str, &str, &[u8]); 2] = [
-    ("https://github.com/sara-neziri-dev", "Sara Neziri", include_bytes!("../assets/sara.jpg")),
-    ("https://github.com/infinite667", "Murat Mehmeti", include_bytes!("../assets/author.jpg")),
-];
 // At the right end of the About heading.
-pub unsafe fn people(into: P) {
+pub unsafe fn donate(into: P) {
     let b = gtk_button_new_with_label(c"Donate to the developers".as_ptr());
     gtk_widget_set_name(b, c"donate".as_ptr());
     gtk_widget_set_valign(b, 3);
     on(b, "clicked", act as P, 79);
     gtk_box_pack_start(into, b, 0, 0, 10);
-    for (i, (_, name, photo)) in AUTHORS.iter().enumerate().rev() {
-        let b = gtk_button_new();
-        gtk_widget_set_name(b, c"face".as_ptr());
-        gtk_widget_set_valign(b, 3);
-        gtk_container_add(b, art::portrait(photo));
-        gtk_widget_set_tooltip_text(b, c(name).as_ptr());
-        on(b, "clicked", act as P, 80 + i);
-        gtk_box_pack_start(into, b, 0, 0, 4);
-    }
 }
 pub fn about_page(name: &str) -> &'static str {
     match name {
@@ -317,7 +303,7 @@ pub fn saved_tabs() -> Session {
 fn written(s: &Session) -> String {
     let mut at = 0;
     let mut tabs = vec![];
-    for (i, t) in s.tabs.iter().enumerate().filter(|(_, t)| t.0.starts_with("http")).take(60) {
+    for (i, t) in s.tabs.iter().enumerate().filter(|(_, t)| opens(&t.0)).take(60) {
         if i <= s.at {
             at = tabs.len();
         }
@@ -680,7 +666,7 @@ pub unsafe fn draw(name: &str, body: P) {
             }
         }
         "About" => {
-            caption(concat!("ViewZero ", env!("CARGO_PKG_VERSION"), "   ·   Made by Murat Mehmeti with Sara Neziri"));
+            caption(concat!("ViewZero ", env!("CARGO_PKG_VERSION")));
             if private() {
                 info("Private windows do not look for updates.");
             } else {
@@ -937,13 +923,12 @@ unsafe extern "C" fn act(pressed: P, code: P) {
                 go(name);
             }
         }
-        12 | 13 | 79..=81 => {
+        12 | 13 | 79 => {
             close();
             let url = match code {
                 12 => "https://easylist.to/pages/licence.html",
                 13 => "https://github.com/brave/adblock-rust",
-                79 => DONATE,
-                _ => AUTHORS[code as usize - 80].0,
+                _ => DONATE,
             };
             dispatch(Event::Input(url.into()));
         }
