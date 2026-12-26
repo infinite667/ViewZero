@@ -119,7 +119,7 @@ fn find() -> Option<Key> {
     put(&file, text.as_bytes()).ok()?;
     Some(key)
 }
-fn key() -> Option<&'static Key> {
+pub fn key() -> Option<&'static Key> {
     KEY.get_or_init(find).as_ref()
 }
 // True when there is a key and the keyring kept it from us.

@@ -37,6 +37,8 @@ extern "C" {
     fn g_object_set(p: P, name: Str, ...);
     fn g_signal_emit_by_name(p: P, name: Str, ...);
     fn g_object_new(kind: usize, name: Str, ...) -> P;
+    fn g_object_get_data(o: P, key: Str) -> P;
+    fn g_object_set_data(o: P, key: Str, value: P);
 }
 #[link(name = "gio-2.0")]
 extern "C" {
@@ -1027,6 +1029,14 @@ pub unsafe fn last_click(w: P) -> Option<Instant> {
 }
 // Opens a small panel.
 pub unsafe fn show_panel(panel: P) {
+    unsafe extern "C" fn closed(_: P, _: P) {
+        redraw();
+    }
+    // Once for each panel.
+    if g_object_get_data(panel, c"vz-closed".as_ptr()).is_null() {
+        g_object_set_data(panel, c"vz-closed".as_ptr(), 1 as P);
+        on(panel, "closed", closed as P, 0);
+    }
     gtk_popover_popup(panel);
     redraw();
 }

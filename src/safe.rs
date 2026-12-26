@@ -2,8 +2,8 @@
 // addresses that anyone could read. So between two starts it is one encrypted file. The first
 // window opens it in the background, long before most people have typed an address.
 use super::*;
+use crate::sealed;
 use std::fs;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 const FOLDERS: [&str; 2] = ["Cache", "Code Cache"];
 // A larger one would take longer than it saves. The engine is told to stay below this.
@@ -16,86 +16,18 @@ fn wipe(data: &Path) {
         let _ = fs::remove_dir_all(data.join(f));
     }
 }
-fn list(folder: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
-    for e in fs::read_dir(folder)? {
-        let e = e?;
-        if e.file_type()?.is_dir() {
-            list(&e.path(), out)?;
-        } else {
-            out.push(e.path());
-        }
-    }
-    Ok(())
-}
-// Every part is one file. Its number is protected too, so parts cannot be left out or moved.
 fn save(engine: &Path, data: &Path, key: &cipher::Key) -> Option<()> {
     let mut files = vec![];
     for f in FOLDERS {
         if data.join(f).exists() {
-            list(&data.join(f), &mut files).ok()?;
+            sealed::list(&data.join(f), &mut files).ok()?;
         }
     }
     let total: u64 = files.iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum();
     if files.is_empty() || total > MOST * 2 {
         return None;
     }
-    let temp = engine.join("cache.new");
-    let write = || -> Option<()> {
-        let mut out = std::io::BufWriter::with_capacity(1 << 20, fs::File::create(&temp).ok()?);
-        let mut put = |n: u64, plain: &[u8]| -> Option<()> {
-            let part = cipher::seal(key, &n.to_le_bytes(), plain)?;
-            out.write_all(&(part.len() as u64).to_le_bytes()).ok()?;
-            out.write_all(&part).ok()
-        };
-        let mut plain = zeroize::Zeroizing::new(vec![]);
-        for (n, file) in files.iter().enumerate() {
-            let name = file.strip_prefix(data).ok()?.to_str()?;
-            plain.clear();
-            plain.extend((name.len() as u32).to_le_bytes());
-            plain.extend(name.as_bytes());
-            fs::File::open(file).ok()?.read_to_end(&mut plain).ok()?;
-            put(n as u64, &plain)?;
-        }
-        // An empty part is the end.
-        put(files.len() as u64, b"")?;
-        out.flush().ok()
-    };
-    if write().is_none() || fs::rename(&temp, place(engine)).is_err() {
-        let _ = fs::remove_file(&temp);
-        return None;
-    }
-    Some(())
-}
-fn load(engine: &Path, data: &Path, key: &cipher::Key) -> Option<()> {
-    let mut file = std::io::BufReader::with_capacity(1 << 20, fs::File::open(place(engine)).ok()?);
-    let mut made = std::collections::HashSet::new();
-    for n in 0u64.. {
-        let mut size = [0u8; 8];
-        file.read_exact(&mut size).ok()?;
-        let size = u64::from_le_bytes(size);
-        if size > MOST * 2 {
-            return None;
-        }
-        let mut part = vec![0u8; size as usize];
-        file.read_exact(&mut part).ok()?;
-        let plain = cipher::unseal(key, &n.to_le_bytes(), &part)?;
-        if plain.is_empty() {
-            return Some(());
-        }
-        let (len, rest) = plain.split_at_checked(4)?;
-        let (name, body) = rest.split_at_checked(u32::from_le_bytes(len.try_into().ok()?) as usize)?;
-        let name = Path::new(std::str::from_utf8(name).ok()?);
-        if !name.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
-            return None;
-        }
-        let to = data.join(name);
-        let folder = to.parent()?;
-        if made.insert(folder.to_owned()) {
-            fs::create_dir_all(folder).ok()?;
-        }
-        fs::write(&to, body).ok()?;
-    }
-    None
+    sealed::save(&place(engine), data, &files, key)
 }
 fn close(engine: &Path, data: &Path, key: Option<cipher::Key>) {
     if key.and_then(|k| save(engine, data, &k)).is_none() {
@@ -111,7 +43,7 @@ fn open(engine: &Path, data: &Path, key: Option<cipher::Key>) {
     }
     // What lies beside a complete copy is a rest of an interrupted start or end.
     wipe(data);
-    if key.and_then(|k| load(engine, data, &k)).is_none() {
+    if key.and_then(|k| sealed::load(&place(engine), data, &k, MOST * 2)).is_none() {
         wipe(data);
     }
     let _ = fs::remove_file(place(engine));

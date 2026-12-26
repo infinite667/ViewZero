@@ -59,6 +59,16 @@ unsafe fn words(into: P, text: &str, name: &str, top: i32) {
     gtk_widget_set_margin_top(l, top);
     gtk_box_pack_start(into, l, 0, 0, 0);
 }
+// Round corners need a window that can be see-through. Says whether this one can.
+pub unsafe fn round(d: P) -> bool {
+    let visual = gdk_screen_get_rgba_visual(gdk_screen_get_default());
+    let round = !visual.is_null() && gdk_screen_is_composited(gdk_screen_get_default()) != 0;
+    if round {
+        gtk_widget_set_app_paintable(d, 1);
+        gtk_widget_set_visual(d, visual);
+    }
+    round
+}
 // The first button agrees. A message has only that one.
 unsafe fn run(text: &str, buttons: &[&str], kind: Kind, field: P) -> bool {
     let (title, body) = parts(text);
@@ -72,13 +82,7 @@ unsafe fn run(text: &str, buttons: &[&str], kind: Kind, field: P) -> bool {
     gtk_window_set_transient_for(d, WIN.get());
     // In the middle of the window.
     gtk_window_set_position(d, 4);
-    // Round corners need a window that can be see-through.
-    let visual = gdk_screen_get_rgba_visual(gdk_screen_get_default());
-    let round = !visual.is_null() && gdk_screen_is_composited(gdk_screen_get_default()) != 0;
-    if round {
-        gtk_widget_set_app_paintable(d, 1);
-        gtk_widget_set_visual(d, visual);
-    }
+    let round = round(d);
     let card = gtk_box_new(1, 0);
     gtk_widget_set_name(card, if round { c"askcard".as_ptr() } else { c"asksquare".as_ptr() });
     gtk_widget_set_size_request(card, 420, -1);

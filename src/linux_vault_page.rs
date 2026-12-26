@@ -93,6 +93,8 @@ const CSS: &str = r#"#vaultpage { background-color:#14121b; border:1px solid #3d
 #vaultpage #nav:hover { background-color:#433953; } #vaultpage #here { background-color:#393049; }
 #vaultpage #done { background-color:#393049; border:none; font-weight:700; min-height:26px; }
 #vaultpage #hero { background-image:linear-gradient(to right,#8153ef,#ac86ff); border-radius:15px; padding:14px 22px; min-height:58px; }
+#vaultpage #hero #donate { background-image:none; background-color:#ffffff; border:none; border-radius:17px; min-height:34px; padding:0 18px; } #vaultpage #hero #donate label { color:#201d29; font-weight:700; font-size:13px; } #vaultpage #hero #donate:hover { background-color:#e6dcff; }
+#vaultpage #hero #face { background:none; border:none; padding:0; border-radius:29px; } #vaultpage #hero #face:hover { background-color:rgba(255,255,255,0.35); }
 #vaultpage #title { font-size:24px; font-weight:700; color:#ffffff; }
 #vaultpage #caption { font-size:16px; font-weight:600; }
 #vaultpage #info, #vaultpage #detail { color:#bab5c9; }
@@ -122,6 +124,7 @@ pub unsafe fn close() {
     });
     if !page.is_null() {
         gtk_widget_destroy(page);
+        extra::redraw();
     }
 }
 unsafe fn named(w: P, name: &str) -> P {
@@ -283,10 +286,14 @@ unsafe fn draw() {
     gtk_label_set_text(hero[1], c(pages::about_page(NAV[at].0)).as_ptr());
     let icon = STATE.with_borrow(|s| s.icon);
     gtk_container_foreach(icon, remove, NIL);
-    // The soft circles behind the icon, as on Windows.
-    let circles: String = (0..7).map(|i| format!(r##"<rect x="{}" y="0" width="{}" height="68" rx="34" fill="#fff" fill-opacity="0.035"/>"##, i * 10, 132 - i * 10)).collect();
-    let mark = format!(r##"<path transform="translate(70 16) scale(2)" d="{}" fill="none" stroke="#f8f7ff" stroke-width="1.2"/>"##, NAV[at].1);
-    gtk_box_pack_start(icon, art::image(132, 68, &(circles + &mark)), 0, 0, 0);
+    if NAV[at].0 == "About" {
+        pages::people(icon);
+    } else {
+        // The soft circles behind the icon, as on Windows.
+        let circles: String = (0..7).map(|i| format!(r##"<rect x="{}" y="0" width="{}" height="68" rx="34" fill="#fff" fill-opacity="0.035"/>"##, i * 10, 132 - i * 10)).collect();
+        let mark = format!(r##"<path transform="translate(70 16) scale(2)" d="{}" fill="none" stroke="#f8f7ff" stroke-width="1.2"/>"##, NAV[at].1);
+        gtk_box_pack_start(icon, art::image(132, 68, &(circles + &mark)), 0, 0, 0);
+    }
     gtk_widget_show_all(icon);
     if at != VAULT {
         pages::draw(NAV[at].0, body);

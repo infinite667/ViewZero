@@ -84,6 +84,7 @@ pub unsafe fn close() -> bool {
         return false;
     }
     gtk_widget_destroy(shown);
+    extra::redraw();
     true
 }
 unsafe extern "C" fn outside(_: P, _: P, _: P) -> i32 {

@@ -329,7 +329,6 @@ unsafe fn draw() {
     let m = MENU.get();
     let body = gtk_box_new(1, 10);
     gtk_widget_set_name(body, c"clear".as_ptr());
-    gtk_container_set_border_width(body, 20);
     gtk_widget_set_size_request(body, 472, -1);
     let tabs = gtk_box_new(0, 8);
     button(tabs, "Delete browsing data", !m.exit, 1, 1);
@@ -345,6 +344,9 @@ unsafe fn draw() {
         gtk_box_pack_start(body, ranges, 0, 0, 0);
     }
     let ticks = if m.exit { m.later } else { m.now };
+    let card = gtk_box_new(1, 0);
+    gtk_widget_set_name(card, c"ticks".as_ptr());
+    gtk_box_pack_start(body, card, 0, 0, 0);
     for (i, (kind, name, key)) in KINDS.iter().enumerate() {
         // The choices for sites have no switch for the exit, as on Windows.
         if m.exit && key.is_empty() {
@@ -353,23 +355,29 @@ unsafe fn draw() {
         let tick = gtk_check_button_new();
         let words = gtk_box_new(1, 0);
         label(words, name, "site");
-        label(words, &about(*kind, m), "detail");
+        let more = match (m.exit, *kind) {
+            (true, HISTORY) => "Also the tabs that would open again".to_owned(),
+            (true, CACHE) => "Pages load a little slower the next time".to_owned(),
+            (true, DOWNLOADS) => "The list only. The files themselves stay".to_owned(),
+            _ => about(*kind, m),
+        };
+        label(words, &more, "detail");
         gtk_container_add(tick, words);
         gtk_toggle_button_set_active(tick, (ticks & kind != 0) as i32);
         on(tick, "toggled", clicked as P, 20 + i);
-        gtk_box_pack_start(body, tick, 0, 0, 0);
+        gtk_box_pack_start(card, tick, 0, 0, 0);
     }
     let busy = BUSY.get();
     let notes = if m.exit && private() {
         "Private windows always delete everything."
     } else if m.exit {
-        "This happens when the last ViewZero window closes."
+        "This happens when the last ViewZero window closes.\nPermissions stay. Shields changes are always forgotten on exit."
     } else if busy {
         "Deleting…"
     } else if m.done {
         "Deleted from this PC."
     } else {
-        "Deletes from this PC. Bookmarks and downloaded files stay.\nSaved passwords stay too."
+        "Deletes from this PC. Bookmarks and downloaded files stay.\nSaved passwords stay too. ViewZero never saves other form entries."
     };
     label(body, notes, "detail");
     let foot = gtk_box_new(0, 8);
@@ -435,6 +443,16 @@ unsafe extern "C" fn clicked(_: P, code: P) {
 }
 unsafe extern "C" fn closed(_: P, _: P) {
     WINDOW.set(NIL);
+    extra::redraw();
+}
+unsafe extern "C" fn key(win: P, event: P, _: P) -> i32 {
+    let mut key = 0;
+    gdk_event_get_keyval(event, &mut key);
+    if key == 0xff1b {
+        gtk_widget_destroy(win);
+        return 1;
+    }
+    0
 }
 pub unsafe fn open() {
     if !WINDOW.get().is_null() {
@@ -448,6 +466,8 @@ pub unsafe fn open() {
     gtk_window_set_decorated(win, 0);
     gtk_window_set_position(win, 4);
     on(win, "destroy", closed as P, 0);
+    on(win, "key-press-event", key as P, 0);
+    gtk_widget_set_name(win, if ask::round(win) { c"clearround".as_ptr() } else { c"clearsquare".as_ptr() });
     WINDOW.set(win);
     let mut m = MENU.get();
     (m.exit, m.done, m.later) = (false, false, saved());

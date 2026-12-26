@@ -1,7 +1,7 @@
 // Chrome extensions. The web engine can run them but has no store and no buttons, so ViewZero
 // downloads them from Google, checks the signature, asks, and shows their windows itself.
 use super::*;
-use crate::addons::{access, gained, numbers, offers, proper, valid};
+use crate::addons::{access, base64, gained, numbers, offers, proper, valid};
 pub use crate::addons::offered;
 use serde_json::Value;
 use std::{
@@ -260,17 +260,6 @@ fn open(data: &[u8], id: &str) -> Option<(Vec<u8>, usize)> {
         }
         (id_of(&sha256(key)?) == id && signed(key, &hash, signature)).then(|| (key.to_vec(), start))
     })
-}
-fn base64(data: &[u8]) -> String {
-    const ABC: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for c in data.chunks(3) {
-        let n = c.iter().fold(0u32, |n, b| n << 8 | *b as u32) << (8 * (3 - c.len()));
-        for i in 0..4 {
-            out.push(if i <= c.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    out
 }
 fn unpack(data: &[u8], id: &str, base: &Path) -> std::result::Result<Extension, &'static str> {
     let (key, start) = open(data, id).ok_or("Its signature is not valid, so it was not added.")?;

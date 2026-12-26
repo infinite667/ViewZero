@@ -59,7 +59,7 @@ fn post(e: Event) {
 #[path = "actions.rs"]
 mod actions;
 #[path = "cipher.rs"]
-mod cipher;
+pub mod cipher;
 #[path = "profiles.rs"]
 mod profiles;
 #[path = "picker.rs"]

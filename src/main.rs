@@ -17,6 +17,8 @@ mod exports;
 #[cfg(any(windows, target_os = "linux"))]
 mod addons;
 #[cfg(any(windows, target_os = "linux"))]
+mod sealed;
+#[cfg(any(windows, target_os = "linux"))]
 mod filters;
 #[cfg(any(windows, target_os = "linux"))]
 mod matching;

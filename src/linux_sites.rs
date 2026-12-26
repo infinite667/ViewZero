@@ -617,6 +617,7 @@ unsafe extern "C" fn turn(tab: P) -> i32 {
     0
 }
 unsafe fn fill(tab: usize) {
+    extra::redraw();
     let Some(s) = SITE.with_borrow(Clone::clone) else { return };
     TAB.set(tab);
     if !BODY.get().is_null() {

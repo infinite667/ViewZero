@@ -17,7 +17,7 @@ pub unsafe fn image(w: u32, h: u32, body: &str) -> P {
     let body = &super::panels::themed(body);
     // Drawn at the final size, so the lines stay sharp.
     let (wide, high) = (sc(w as i32), sc(h as i32));
-    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{wide}" height="{high}" viewBox="0 0 {w} {h}">{body}</svg>"#);
+    let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{wide}" height="{high}" viewBox="0 0 {w} {h}">{body}</svg>"#);
     let loader = gdk_pixbuf_loader_new();
     gdk_pixbuf_loader_write(loader, svg.as_ptr(), svg.len(), NIL);
     gdk_pixbuf_loader_close(loader, NIL);
@@ -25,6 +25,11 @@ pub unsafe fn image(w: u32, h: u32, body: &str) -> P {
     let image = gtk_image_new_from_pixbuf(pixels);
     g_object_unref(loader);
     image
+}
+// A photo in a circle, for the About page.
+pub unsafe fn portrait(photo: &[u8]) -> P {
+    let data = crate::addons::base64(photo);
+    image(58, 58, &format!(r##"<defs><clipPath id="c"><circle cx="29" cy="29" r="26"/></clipPath></defs><circle cx="29" cy="29" r="29" fill="#fff" fill-opacity="0.4"/><image x="3" y="3" width="52" height="52" clip-path="url(#c)" xlink:href="data:image/jpeg;base64,{data}"/>"##))
 }
 // Toolbar icons: thin lines, like the Segoe icons on Windows.
 pub unsafe fn icon(name: &str) -> P {

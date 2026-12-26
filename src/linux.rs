@@ -284,7 +284,7 @@ mod files;
 #[path = "linux_art.rs"]
 mod art;
 #[path = "linux_vault.rs"]
-mod vault;
+pub mod vault;
 #[path = "linux_update.rs"]
 mod update;
 #[path = "linux_tools.rs"]
@@ -304,6 +304,8 @@ mod tabs;
 mod torrent;
 #[path = "linux_single.rs"]
 mod single;
+#[path = "linux_safe.rs"]
+mod safe;
 pub struct View(P);
 impl View {
     // An error page covers the view without closing it.
@@ -602,6 +604,7 @@ unsafe fn tab_icon(row: P, i: usize) {
 }
 unsafe fn start_engine() -> bool {
     if CONTEXT.get().is_null() {
+        safe::wait();
         let ctx = if private() {
             webkit_web_context_new_ephemeral()
         } else {
@@ -949,11 +952,7 @@ unsafe extern "C" fn customize(_: P, _: P) {
 }
 // Opens the Downloads page, as on Windows. A running download keeps the list with its progress.
 unsafe extern "C" fn show_downloads(_: P, _: P) {
-    if downloads::busy() {
-        downloads::show();
-    } else {
-        vault::page::go("Downloads");
-    }
+    downloads::show();
 }
 thread_local! {
     static TOAST: Cell<(P, usize)> = const { Cell::new((NIL, 0)) };
@@ -1003,12 +1002,18 @@ pub fn run() {
             persons::begin();
             shield::lists::prepare();
         }
+        if safe::helper() {
+            persons::begin();
+            safe::work();
+            return;
+        }
         persons::choose();
         persons::begin();
         // Another app asked for a link, and a window is already open for it.
         if single::handed_over() {
             return;
         }
+        safe::begin();
         gtk_init(NIL, NIL);
         let css = gtk_css_provider_new();
         let data = c(r#"window,box { background-color:#0e0d13;color:#f8f7ff; }
@@ -1070,9 +1075,16 @@ pub fn run() {
     popover#panel separator { background-color:#302c3e; min-height:1px; }
     #home { background-image:url('file:///usr/share/viewzero/dusk.jpg');background-size:cover;background-position:center; }
     #home box { background-color:transparent; }
-    #clear { border:1px solid #3d3654; }
+    #clearround { background-color:transparent; } #clearround decoration { box-shadow:none; border:none; background:none; }
+    #clear { background-color:#14121b; border:1px solid #484057; padding:20px; } #clearround #clear { border-radius:16px; }
+    #clear box, #clear label { background-color:transparent; } #clear #site { font-size:14px; font-weight:600; } #clear #detail { color:#bab5c9; font-size:12px; }
+    #clear #ticks { background-color:#242230; border-radius:12px; padding:6px 10px; }
+    #clear button { padding:7px 12px; border:none; font-weight:600; } #clear button#soft { background-color:#353043; } #clear button#soft:hover { background-color:#514561; }
+    #clear checkbutton { padding:5px 6px; border-radius:9px; background-color:transparent; } #clear checkbutton:hover { background-color:#2a2438; }
+    #clear check { background-image:none; background-color:#242230; border:2px solid #6d6879; border-radius:5px; min-width:15px; min-height:15px; margin-right:12px; color:#ffffff; box-shadow:none; }
+    #clear check:checked { background-color:#8456f0; border-color:#8456f0; }
     #clear button#main { background-image:none; background-color:#8456f0; border-color:#8456f0; color:#ffffff; }
-    #clear button:disabled label { color:#7d778b; }
+    #clear button:disabled { background-color:#2a2733; } #clear button:disabled label { color:#7d778b; }
     #find { background-color:#14121b; border:1px solid #3d3654; border-radius:10px; padding:6px; }
     #find label { background-color:transparent; color:#bab5c9; }
     #find button { min-width:24px; min-height:24px; padding:2px 6px; border:none; background-color:#353043; }
@@ -1313,5 +1325,6 @@ pub fn run() {
         shutdown();
         clear::leaving();
         gtk_widget_destroy(win);
+        safe::end();
     }
 }
