@@ -5,7 +5,6 @@ use super::*;
 #[link(name = "gtk-3")]
 extern "C" {
     fn gtk_popover_new(relative: P) -> P;
-    fn gtk_popover_popup(p: P);
     fn gtk_popover_popdown(p: P);
     fn gtk_popover_set_position(p: P, position: i32);
     fn gtk_separator_new(orientation: i32) -> P;
@@ -188,7 +187,7 @@ pub unsafe extern "C" fn extensions(under: P, _: P) {
     if private() {
         text(list, "Extensions do not run in private windows.", "keys", 0);
         gtk_widget_show_all(list);
-        gtk_popover_popup(pop);
+        extra::show_panel(pop);
         return;
     }
     let all = ext::list();
@@ -209,7 +208,7 @@ pub unsafe extern "C" fn extensions(under: P, _: P) {
     line(list);
     item(list, "M3 6h12v10H3zM6 6V3h6v3", "Open Extension Store", "›", 41);
     gtk_widget_show_all(list);
-    gtk_popover_popup(pop);
+    extra::show_panel(pop);
 }
 
 unsafe extern "C" fn act(_: P, code: P) {

@@ -16,7 +16,6 @@ extern "C" {
     fn gtk_popover_new(relative_to: P) -> P;
     fn gtk_popover_set_relative_to(p: P, widget: P);
     fn gtk_popover_set_position(p: P, position: i32);
-    fn gtk_popover_popup(p: P);
     fn gtk_popover_popdown(p: P);
     fn gtk_scrolled_window_new(h: P, v: P) -> P;
 }
@@ -637,7 +636,7 @@ unsafe fn panel() {
     }
     gtk_container_add(list, body);
     gtk_widget_show_all(body);
-    gtk_popover_popup(list);
+    extra::show_panel(list);
 }
 // The list of languages. 0 chooses your language in the settings, 1 the page's, 2 the target.
 unsafe fn languages(on_widget: P, what: usize) {
@@ -651,7 +650,7 @@ unsafe fn languages(on_widget: P, what: usize) {
     gtk_container_add(scroll, body);
     gtk_container_add(list, scroll);
     gtk_widget_show_all(scroll);
-    gtk_popover_popup(list);
+    extra::show_panel(list);
 }
 pub unsafe fn pick_mine(on_widget: P) {
     languages(on_widget, 0);

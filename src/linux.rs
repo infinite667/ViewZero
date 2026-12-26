@@ -124,7 +124,6 @@ extern "C" {
     fn webkit_web_view_set_zoom_level_raw(w: P, z: f64);
     fn webkit_print_operation_new(w: P) -> P;
     fn webkit_print_operation_run_dialog(o: P, parent: P) -> i32;
-    fn webkit_web_view_new_with_context(context: P) -> P;
     fn webkit_web_view_get_uri(w: P) -> Str;
     fn webkit_web_view_load_uri(w: P, s: Str);
     fn webkit_web_view_go_back(w: P);
@@ -132,6 +131,7 @@ extern "C" {
     fn webkit_web_view_reload(w: P);
     fn webkit_web_view_set_is_muted(w: P, muted: i32);
     fn webkit_web_view_get_user_content_manager(w: P) -> P;
+    fn webkit_web_view_new_with_context(context: P) -> P;
     fn webkit_user_content_filter_store_new(path: Str) -> P;
     fn webkit_user_content_filter_store_save(
         store: P,
@@ -256,7 +256,6 @@ thread_local! {
     // The view of each of those tabs, for its site icon.
     static TAB_VIEWS:std::cell::RefCell<Vec<usize>>=Default::default();
     static CONTEXT:Cell<P>=const{Cell::new(NIL)};
-    static FILTER:Cell<P>=const{Cell::new(NIL)};
     static LINKBAR:Cell<P>=const{Cell::new(NIL)};
 }
 #[path = "linux_extra.rs"]
@@ -274,6 +273,12 @@ pub use extra::{popup, Popup};
 mod downloads;
 #[path = "linux_panels.rs"]
 mod panels;
+#[path = "linux_shield.rs"]
+mod shield;
+#[path = "linux_sites.rs"]
+mod sites;
+#[path = "linux_files.rs"]
+mod files;
 #[path = "linux_art.rs"]
 mod art;
 #[path = "linux_vault.rs"]
@@ -324,7 +329,7 @@ impl View {
         unsafe { webkit_web_view_load_uri(self.0, c(&s).as_ptr()) }
     }
     pub fn sound(&self, muted: bool) {
-        unsafe { webkit_web_view_set_is_muted(self.0, muted as i32) }
+        shield::mute(self.0, muted)
     }
     pub fn command(&self, cmd: Command) {
         unsafe {
@@ -340,7 +345,11 @@ impl Drop for View {
     fn drop(&mut self) {
         extra::forget(self.0);
         tools::translate::forget(self.0);
-        unsafe { vault::forget(self.0) }
+        sites::closed(self.0);
+        unsafe {
+            vault::forget(self.0);
+            shield::forget(self.0)
+        }
         panels::VIEWS.with_borrow_mut(|v| v.retain(|&w| w != self.0));
         unsafe { gtk_widget_destroy(self.0) }
     }
@@ -406,22 +415,6 @@ unsafe extern "C" fn policy(w: P, d: P, kind: i32, id: P) -> i32 {
     } else {
         webkit_policy_decision_ignore(d);
         1
-    }
-}
-unsafe extern "C" fn filtered(store: P, result: P, _: P) {
-    let f = webkit_user_content_filter_store_save_finish(store, result, NIL);
-    PREPARING.set(false);
-    let waiting = WAITING.with_borrow_mut(std::mem::take);
-    if f.is_null() {
-        for id in waiting {
-            dispatch(Event::Failed(id));
-        }
-        return;
-    }
-    FILTER.set(f);
-    start_engine();
-    for id in waiting {
-        make_view(id);
     }
 }
 #[link(name = "cairo")]
@@ -615,7 +608,7 @@ unsafe fn start_engine() -> bool {
         }
         on(ctx, "download-started", downloads::started as P, 0);
         vault::page::apply_strict();
-        panels::hide::check();
+        shield::lists::check();
     }
     true
 }
@@ -624,21 +617,15 @@ unsafe fn make_view(id: u64) {
         dispatch(Event::Failed(id));
         return;
     }
-    // A popup shares its opener's filter and storage.
+    // A pop-up shares the storage of its opener.
     let popup = extra::take_popup(id);
-    let w = popup.unwrap_or_else(|| webkit_web_view_new_with_context(CONTEXT.get()));
+    let (w, from) = popup.unwrap_or_else(|| (extra::new_view(NIL), String::new()));
     panels::VIEWS.with_borrow_mut(|v| v.push(w));
-    if popup.is_none() && panels::blocking() {
-        webkit_user_content_manager_add_filter(
-            webkit_web_view_get_user_content_manager(w),
-            FILTER.get(),
-        );
-    }
     on(w, "notify::uri", source as P, id as usize);
     on(w, "decide-policy", policy as P, id as usize);
     extra::install(w, id);
     vault::watch(w);
-    panels::count_blocked(w);
+    shield::watch(w, &from);
     webkit_web_view_set_zoom_level(w, 1.0);
     gtk_box_pack_start(BOX.get(), w, 1, 1, 0);
     dispatch(Event::Ready(id, View(w)));
@@ -657,37 +644,19 @@ unsafe fn keep_cookies(context: P) {
     let manager = webkit_web_context_get_cookie_manager(context);
     webkit_cookie_manager_set_persistent_storage(manager, c(&file.to_string_lossy()).as_ptr(), 1);
 }
-thread_local! {
-    // The block list is being prepared, and the pages that wait for it.
-    static PREPARING: Cell<bool> = const { Cell::new(false) };
-    static WAITING: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(vec![]) };
-}
-unsafe fn prepare_filter() {
-    if PREPARING.replace(true) {
-        return;
-    }
-    let path = format!("{}/viewzero/rules", string(g_get_user_cache_dir()));
-    let store = webkit_user_content_filter_store_new(c(&path).as_ptr());
-    let rules = crate::shield::webkit_rules();
-    let bytes = g_bytes_new(rules.as_ptr(), rules.len());
-    webkit_user_content_filter_store_save(store, c"shield".as_ptr(), bytes, NIL, filtered, NIL);
-    g_bytes_unref(bytes);
-    g_object_unref(store);
-}
 // "Start the engine while typing": does the slow first steps before an address is sent.
 unsafe fn warm() {
-    if FILTER.get().is_null() {
-        prepare_filter();
+    if !shield::ready() {
+        shield::prepare(None);
     }
 }
 pub fn create(id: u64) {
     unsafe {
-        if !FILTER.get().is_null() {
+        if shield::ready() {
             make_view(id);
-            return;
+        } else {
+            shield::prepare(Some(id));
         }
-        WAITING.with_borrow_mut(|w| w.push(id));
-        prepare_filter();
     }
 }
 pub fn focus() {
@@ -773,7 +742,7 @@ pub fn render(b: &Browser, update: bool) {
         );
         gtk_window_set_title(WIN.get(), c(&title).as_ptr());
         extra::mark_address(&t.url, t.view.is_none() || t.error.is_some());
-        panels::show_count();
+        shield::show_count();
     }
 }
 const UNLOAD: &str = "Unload background pages?\n\nTheir addresses stay in the tab bar. Unsaved forms and page history in those tabs will be lost.";
@@ -1020,6 +989,9 @@ unsafe fn wallpaper(css: CString) -> CString {
 pub fn run() {
     unsafe {
         persons::begin();
+        if shield::lists::helper() {
+            shield::lists::prepare();
+        }
         // Another app asked for a link, and a window is already open for it.
         if single::handed_over() {
             return;
@@ -1044,6 +1016,8 @@ pub fn run() {
     popover#panel #zoom button { padding:2px 12px; min-height:22px; background-color:#302c3e; border:none; }
     popover#panel #card { background-color:#242230; border-radius:10px; padding:10px 12px; }
     popover#panel #strong { font-weight:700; }
+    popover#panel #warn { color:#ffb453; font-size:12px; } popover#panel #main { background-color:#8052f0; border:none; } popover#panel #soft { background-color:#383246; border:none; }
+    popover#panel progressbar trough { min-height:4px; background-color:#484156; border:none; border-radius:2px; } popover#panel progressbar progress { min-height:4px; background-color:#af86ff; border:none; border-radius:2px; }
     popover#panel #big { font-size:22px; font-weight:700; color:#af86ff; }
     #toast { background-color:#14121b; color:#f7f5ff; border:1px solid #484057; border-radius:16px; padding:13px 28px; font-size:14px; font-weight:600; box-shadow:0 4px 14px rgba(0,0,0,0.45); }
     #ask { background-color:transparent; } #ask box { background-color:transparent; }
@@ -1165,14 +1139,15 @@ pub fn run() {
         on(edit, "activate", enter as P, 0);
         let address = gtk_box_new(0, 0);
         gtk_widget_set_name(address, c"address".as_ptr());
+        sites::button(address);
         gtk_box_pack_start(address, edit, 1, 1, 0);
         extra::address_buttons(address);
         let shield = icon_button("shield", "Shield");
-        on(shield, "clicked", panels::shield as P, 0);
+        on(shield, "clicked", shield::panel as P, 0);
         gtk_box_pack_start(address, shield, 0, 0, 0);
         let count = gtk_label_new(c"0".as_ptr());
         gtk_widget_set_name(count, c"count".as_ptr());
-        panels::COUNT.set(count);
+        shield::COUNT.set(count);
         gtk_box_pack_start(address, count, 0, 0, 0);
         gtk_box_pack_start(bar, address, 1, 1, 8);
         tools::attach(layer, address);
@@ -1292,6 +1267,10 @@ pub fn run() {
         gtk_widget_show_all(win);
         panels::apply();
         // Data that should have gone on exit goes before the tabs are read.
+        files::begin();
+        if files::locked() {
+            extra::alert("History and bookmarks stay closed\n\nThey are encrypted, and the keyring of this system did not give the key to ViewZero. Nothing is lost. Unlock the keyring, then start ViewZero again.");
+        }
         clear::begin();
         dispatch(Event::Start);
         RESTORED.set(true);

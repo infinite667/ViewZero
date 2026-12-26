@@ -20,6 +20,7 @@
       frame: location.href,
       useful,
       link,
+      menu: e.button == 2,
     }));
   };
   for (const t of ["pointerdown", "click", "auxclick", "keydown"]) addEventListener(t, note, true);

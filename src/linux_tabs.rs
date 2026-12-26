@@ -27,7 +27,6 @@ extern "C" {
     fn gtk_popover_new(relative_to: P) -> P;
     fn gtk_popover_set_pointing_to(p: P, rect: *const Rect);
     fn gtk_popover_set_position(p: P, position: i32);
-    fn gtk_popover_popup(p: P);
     fn gtk_popover_popdown(p: P);
     fn gtk_gesture_drag_new(w: P) -> P;
     fn gtk_gesture_set_state(gesture: P, state: i32) -> i32;
@@ -423,5 +422,5 @@ unsafe fn group_menu(chip: P, id: u32) {
     }
     gtk_container_add(pop, body);
     gtk_widget_show_all(body);
-    gtk_popover_popup(pop);
+    extra::show_panel(pop);
 }

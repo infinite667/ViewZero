@@ -12,7 +12,7 @@ use store::{Entry, Fault, Vault};
 use zeroize::Zeroizing;
 
 #[path = "linux_vault_store.rs"]
-mod store;
+pub mod store;
 #[path = "linux_vault_page.rs"]
 pub mod page;
 

@@ -225,17 +225,13 @@ unsafe fn rewrite(name: &str, drop: &str, add: &str) {
     if private() {
         return;
     }
-    let path = data(name);
-    if let Some(folder) = path.parent() {
-        let _ = std::fs::create_dir_all(folder);
-    }
-    let old = std::fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<&str> = old.lines().filter(|l| *l != drop && *l != add).collect();
-    if !add.is_empty() {
-        lines.push(add);
-    }
-    let from = lines.len().saturating_sub(50);
-    let _ = std::fs::write(path, lines[from..].join("\n"));
+    files::change(name, |old| {
+        let mut lines: Vec<&str> = old.lines().filter(|l| *l != drop && *l != add).collect();
+        if !add.is_empty() {
+            lines.push(add);
+        }
+        lines[lines.len().saturating_sub(50)..].join("\n")
+    });
 }
 // Remembers an unfinished torrent, so a later start of ViewZero can go on with it.
 unsafe fn keep(key: u64) {
@@ -250,7 +246,7 @@ unsafe fn load() {
     if LOADED.replace(true) || private() {
         return;
     }
-    for line in std::fs::read_to_string(data("torrents.txt")).unwrap_or_default().lines() {
+    for line in files::read("torrents.txt").lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
         let text = |k: &str| v[k].as_str().unwrap_or_default().to_string();
         ROWS.with_borrow_mut(|r| {
@@ -277,7 +273,7 @@ pub unsafe fn finished() -> Vec<String> {
     let mut list: Vec<String> = if private() {
         FINISHED.with_borrow(Clone::clone)
     } else {
-        std::fs::read_to_string(data("torrents_done.txt")).unwrap_or_default().lines().map(String::from).collect()
+        files::read("torrents_done.txt").lines().map(String::from).collect()
     };
     list.reverse();
     list
@@ -285,7 +281,7 @@ pub unsafe fn finished() -> Vec<String> {
 // Empties the list. The files stay.
 pub unsafe fn clear_finished() {
     FINISHED.with_borrow_mut(Vec::clear);
-    let _ = std::fs::remove_file(data("torrents_done.txt"));
+    files::remove("torrents_done.txt");
 }
 // The first button of a row: pause, go on, or try again.
 pub unsafe fn press(key: u64) {

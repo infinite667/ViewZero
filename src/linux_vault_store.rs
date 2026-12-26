@@ -18,7 +18,7 @@ const HERE: &[u8] = b"linux-file";
 const MEMORY: u32 = 256 * 1024;
 const PASSES: u32 = 3;
 const STEP: usize = 4096;
-type Key = Zeroizing<[u8; 32]>;
+pub type Key = Zeroizing<[u8; 32]>;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Entry {
@@ -44,9 +44,9 @@ pub enum Fault {
     Stale,
     Disk,
 }
-type Done<T> = Result<T, Fault>;
+pub type Done<T> = Result<T, Fault>;
 
-fn random<const N: usize>() -> Done<[u8; N]> {
+pub fn random<const N: usize>() -> Done<[u8; N]> {
     let mut b = [0u8; N];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut b))
@@ -54,7 +54,7 @@ fn random<const N: usize>() -> Done<[u8; N]> {
     Ok(b)
 }
 // Nonce, tag, text: the layout that Windows uses.
-fn seal(key: &Key, about: &[u8], data: &[u8]) -> Done<Vec<u8>> {
+pub fn seal(key: &Key, about: &[u8], data: &[u8]) -> Done<Vec<u8>> {
     let nonce = random::<12>()?;
     let mut text = Zeroizing::new(data.to_vec());
     let tag = Aes256Gcm::new_from_slice(&key[..])
@@ -63,7 +63,7 @@ fn seal(key: &Key, about: &[u8], data: &[u8]) -> Done<Vec<u8>> {
         .map_err(|_| Fault::Disk)?;
     Ok([&nonce[..], &tag, &text].concat())
 }
-fn unseal(key: &Key, about: &[u8], data: &[u8]) -> Done<Zeroizing<Vec<u8>>> {
+pub fn unseal(key: &Key, about: &[u8], data: &[u8]) -> Done<Zeroizing<Vec<u8>>> {
     if data.len() < 28 {
         return Err(Fault::Wrong);
     }
@@ -170,7 +170,7 @@ fn unpack(mut b: &[u8]) -> Option<Vec<Entry>> {
     Some(list)
 }
 // Readable by this user only, and replaced in one step so a power cut cannot leave half a file.
-fn put(path: &Path, bytes: &[u8]) -> Done<()> {
+pub fn put(path: &Path, bytes: &[u8]) -> Done<()> {
     let temp = path.with_extension(format!("new{}", std::process::id()));
     let save = || -> std::io::Result<()> {
         let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&temp)?;

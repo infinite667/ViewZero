@@ -12,7 +12,6 @@ extern "C" {
     fn gtk_popover_set_relative_to(p: P, widget: P);
     fn gtk_popover_set_modal(p: P, on: i32);
     fn gtk_popover_set_position(p: P, position: i32);
-    fn gtk_popover_popup(p: P);
     fn gtk_popover_popdown(p: P);
     fn gtk_widget_is_focus(w: P) -> i32;
     fn gtk_widget_set_can_focus(w: P, on: i32);
@@ -181,7 +180,7 @@ unsafe fn show(words: Vec<String>) {
     LIST.with_borrow_mut(|l| (l.words, l.rows, l.at) = (words, rows, None));
     gtk_container_add(list, body);
     gtk_widget_show_all(body);
-    gtk_popover_popup(list);
+    extra::show_panel(list);
 }
 unsafe fn close_list() {
     LIST.with_borrow_mut(|l| {

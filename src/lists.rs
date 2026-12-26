@@ -1,7 +1,8 @@
 // Filter data is never executable code. Only the trusted, compiled-in snapshot
 // is deserialized. Downloaded data is checked as plain text and parsed locally.
 use super::*;
-use adblock::{request::Request, Engine, FilterSet};
+use crate::filters::{self, version, MAX};
+use adblock::Engine;
 use std::{
     fs,
     io::{Read, Write},
@@ -13,7 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::Networking::WinHttp::*;
-const MAX: usize = 6 * 1024 * 1024;
 const BASE: [&str; 2] = [env!("EL_VERSION"), env!("EP_VERSION")];
 struct Rules {
     engine: Engine,
@@ -76,63 +76,13 @@ pub fn inspect() -> ([String; 2], String) {
     (versions, STATUS.lock().unwrap().clone())
 }
 pub fn matches(uri: &str, origin: &str, kind: &str, method: &str) -> bool {
-    let Ok(req) = Request::new(uri, origin, kind, method) else {
-        return false;
-    };
-    rules()
-        .read()
-        .unwrap()
-        .engine
-        .check_network_request(&req)
-        .should_block()
+    filters::blocks(&rules().read().unwrap().engine, uri, origin, kind, method)
 }
-// A new window is unwanted when a pop-up rule names it, or when its whole host is blocked.
 pub fn popup(uri: &str, origin: &str) -> bool {
-    let root = url::Url::parse(uri).ok().and_then(|u| u.join("/").ok());
-    matches(uri, origin, "popup", "GET")
-        || root.is_some_and(|u| matches(u.as_str(), origin, "other", "GET"))
+    filters::popup(&rules().read().unwrap().engine, uri, origin)
 }
 pub fn selectors(uri: &str, classes: &[String], ids: &[String]) -> Vec<String> {
-    let lock = rules().read().unwrap();
-    let res = lock.engine.url_cosmetic_resources(uri);
-    let mut out = if res.generichide {
-        vec![]
-    } else {
-        lock.engine
-            .hidden_class_id_selectors(classes, ids, &res.exceptions)
-    };
-    out.extend(res.hide_selectors);
-    out.retain(|s| {
-        s.len() <= 384
-            && !s.contains(['{', '}', '@', ';', '\\', '\n', '\r'])
-            && !s.to_ascii_lowercase().contains("url(")
-    });
-    out.truncate(350);
-    out
-}
-fn version(text: &str, title: &str) -> Option<String> {
-    if !(300_000..=MAX).contains(&text.len())
-        || !text.starts_with("[Adblock Plus ")
-        || text.contains('\0')
-        || text.lines().any(|l| l.len() > 32768)
-    {
-        return None;
-    }
-    if !text
-        .lines()
-        .take(10)
-        .any(|l| l.strip_prefix("! Title: ") == Some(title))
-    {
-        return None;
-    }
-    let v = text
-        .lines()
-        .take(10)
-        .find_map(|l| l.strip_prefix("! Version: "))?;
-    (v.len() == 12
-        && v.bytes().all(|b| b.is_ascii_digit())
-        && text.lines().take(10_000).count() == 10_000)
-        .then(|| v.into())
+    filters::selectors(&rules().read().unwrap().engine, uri, classes, ids)
 }
 fn prepare(a: String, b: String) -> Option<Rules> {
     let versions = [version(&a, "EasyList")?, version(&b, "EasyPrivacy")?];
@@ -140,27 +90,7 @@ fn prepare(a: String, b: String) -> Option<Rules> {
     if versions.iter().zip(&current).any(|(v, c)| v < c) {
         return None;
     }
-    let mut set = FilterSet::new(false);
-    set.add_filter_list(a, Default::default());
-    set.add_filter_list(b, Default::default());
-    set.add_filter_list(include_str!("../assets/extra.txt").into(), Default::default());
-    let engine = Engine::new_with_filter_set(set);
-    for (url, block) in [
-        ("https://ads.doubleclick.net/pagead/ad.js", true),
-        ("https://www.google-analytics.com/analytics.js", true),
-        ("https://www.example.org/main.js", false),
-    ] {
-        if engine
-            .check_network_request(
-                &Request::new(url, "https://www.example.org/", "script", "GET").ok()?,
-            )
-            .should_block()
-            != block
-        {
-            return None;
-        }
-    }
-    Some(Rules { engine, versions })
+    Some(Rules { engine: filters::build(a, b)?, versions })
 }
 fn read_cache(path: &PathBuf) -> Option<(String, String)> {
     let mut payload = String::new();

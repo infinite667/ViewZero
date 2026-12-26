@@ -1,7 +1,6 @@
 // Extensions from the Chrome Web Store, as far as WebKitGTK allows: the scripts and styles that
 // an extension puts into pages. Background pages, popups and the chrome.* calls do not run.
 use super::*;
-use super::panels::hide;
 use serde_json::Value;
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, process::Command, cell::RefCell, sync::Mutex};
 
@@ -12,6 +11,7 @@ extern "C" {
     fn webkit_user_content_manager_add_script(m: P, s: P);
     fn webkit_user_content_manager_remove_script(m: P, s: P);
     fn webkit_user_content_manager_add_style_sheet(m: P, s: P);
+    fn webkit_user_content_manager_remove_all_style_sheets(m: P);
 }
 #[link(name = "glib-2.0")]
 extern "C" {
@@ -156,7 +156,7 @@ unsafe extern "C" fn arrived(_: P) -> i32 {
                 let home = folder().join(id);
                 let _ = fs::remove_dir_all(&home);
                 if fs::rename(files, home).is_ok() {
-                    hide::refresh();
+                    shield::refresh();
                 }
             }
         }
@@ -170,12 +170,12 @@ pub unsafe fn toggle(id: &str) {
     if fs::remove_file(&off).is_err() {
         let _ = fs::write(off, "");
     }
-    hide::refresh();
+    shield::refresh();
 }
 pub unsafe fn remove(id: &str) {
     if valid(id) {
         let _ = fs::remove_dir_all(folder().join(id));
-        hide::refresh();
+        shield::refresh();
     }
 }
 // Chrome's patterns, in the form WebKit reads.
@@ -201,8 +201,9 @@ unsafe fn script(m: P, source: &str, frames: i32, time: i32, world: &str, allow:
     webkit_user_content_manager_add_script(m, s);
     SCRIPTS.with_borrow_mut(|all| all.entry(m as usize).or_default().push(s));
 }
-// Called after the style sheets of a view were cleared.
+// Gives a view the scripts and styles of all extensions, in place of what it had.
 pub unsafe fn apply(m: P) {
+    webkit_user_content_manager_remove_all_style_sheets(m);
     for old in SCRIPTS.with_borrow_mut(|all| all.remove(&(m as usize))).unwrap_or_default() {
         webkit_user_content_manager_remove_script(m, old);
     }

@@ -22,7 +22,7 @@ fn folder(base: &std::path::Path, id: u32) -> PathBuf {
 }
 // Must run before anything asks GLib for a folder. GLib remembers the first answer.
 pub unsafe fn begin() {
-    let (data, cache) = ROOTS.get_or_init(|| (root("XDG_DATA_HOME", ".local/share"), root("XDG_CACHE_HOME", ".cache")));
+    let (data, cache) = roots();
     let id = id();
     if id != 0 {
         let old = [std::env::var_os("XDG_DATA_HOME"), std::env::var_os("XDG_CACHE_HOME")];
@@ -47,6 +47,10 @@ pub unsafe fn begin() {
             LOCK.set(Some(file));
         }
     }
+}
+// The folders that all profiles share.
+pub fn roots() -> &'static (PathBuf, PathBuf) {
+    ROOTS.get_or_init(|| (root("XDG_DATA_HOME", ".local/share"), root("XDG_CACHE_HOME", ".cache")))
 }
 fn list_file() -> Option<PathBuf> {
     Some(ROOTS.get()?.0.join("viewzero/profiles.txt"))

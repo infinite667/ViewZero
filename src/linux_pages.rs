@@ -1,6 +1,6 @@
 // The settings pages beside the Vault: history, bookmarks, privacy and the rest.
 use super::*;
-use std::{cell::RefCell, io::Write, os::unix::fs::OpenOptionsExt, path::PathBuf};
+use std::{cell::RefCell, path::PathBuf};
 
 #[link(name = "webkit2gtk-4.1")]
 extern "C" {
@@ -51,15 +51,8 @@ pub fn visited(url: &str, title: &str) {
     if !pref("history", true) {
         return;
     }
-    let path = data("history.txt");
-    let Some(folder) = path.parent() else { return };
-    let _ = std::fs::create_dir_all(folder);
     clear::record(url);
-    let text = add_visit(&std::fs::read_to_string(&path).unwrap_or_default(), url, title);
-    let file = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(path);
-    if let Ok(mut file) = file {
-        let _ = file.write_all(text.as_bytes());
-    }
+    files::change("history.txt", |old| add_visit(old, url, title));
 }
 // The same lines as under the titles on Windows.
 pub fn about_page(name: &str) -> &'static str {
@@ -85,7 +78,9 @@ unsafe fn button(into: P, label: &str, name: &str, width: i32, code: usize) {
     gtk_widget_set_name(b, c(name).as_ptr());
     gtk_widget_set_size_request(b, width, -1);
     gtk_widget_set_valign(b, 3);
-    if code >= TORRENT {
+    if code >= FILE {
+        on(b, "clicked", file_act as P, code - FILE);
+    } else if code >= TORRENT {
         on(b, "clicked", torrent_act as P, code - TORRENT);
     } else if code >= SITE {
         on(b, "clicked", site_act as P, code - SITE);
@@ -161,6 +156,22 @@ const IMPORT: usize = 1_000_000;
 const SITE: usize = 2_000_000;
 // Then twice the number of a torrent for pause or resume, and one more to remove it.
 const TORRENT: usize = 3_000_000;
+// Then twice the number of a download to show it, and one more to take it off the list.
+const FILE: usize = 4_000_000;
+thread_local! {
+    static FILES: RefCell<Vec<(String, Option<String>)>> = const { RefCell::new(vec![]) };
+}
+unsafe extern "C" fn file_act(_: P, code: P) {
+    let n = code as usize;
+    let Some((path, line)) = FILES.with_borrow(|f| f.get(n / 2).cloned()) else { return };
+    match line {
+        Some(line) if n % 2 == 1 => {
+            downloads::drop_line(&line);
+            go("Downloads");
+        }
+        _ => downloads::reveal(&path),
+    }
+}
 thread_local! {
     // The second line of the card made last, so a torrent can update its progress.
     static DETAIL: Cell<P> = const { Cell::new(NIL) };
@@ -182,38 +193,20 @@ unsafe extern "C" fn torrent_act(_: P, code: P) {
         }
     }
 }
-// The answers given to sites, one "site, access, yes or no" per line.
-pub fn answers() -> Vec<(String, String, bool)> {
-    let text = std::fs::read_to_string(data("permissions.txt")).unwrap_or_default();
-    text.lines()
-        .filter_map(|l| {
-            let mut p = l.split('\t');
-            Some((p.next()?.to_owned(), p.next()?.to_owned(), p.next()? == "yes"))
-        })
-        .collect()
-}
-pub fn answer(site: &str, what: &str) -> Option<bool> {
-    answers().into_iter().find(|a| a.0 == site && a.1 == what).map(|a| a.2)
-}
-fn save_answers(list: &[(String, String, bool)]) -> bool {
-    let text: String = list.iter().map(|(s, w, yes)| format!("{s}\t{w}\t{}\n", if *yes { "yes" } else { "no" })).collect();
-    let path = data("permissions.txt");
-    path.parent().is_some_and(|f| std::fs::create_dir_all(f).is_ok()) && std::fs::write(path, text).is_ok()
-}
-pub fn keep_answer(site: &str, what: &str, yes: bool) {
-    let mut list = answers();
-    list.retain(|a| a.0 != site || a.1 != what);
-    list.push((site.into(), what.into(), yes));
-    save_answers(&list);
+thread_local! {
+    // What the buttons for a site do.
+    static ACTS: std::cell::RefCell<Vec<Option<sites::Act>>> = const { std::cell::RefCell::new(vec![]) };
 }
 unsafe extern "C" fn site_act(_: P, code: P) {
-    let mut list = answers();
-    if (code as usize) < list.len() {
-        list.remove(code as usize);
-        if !save_answers(&list) {
-            extra::alert("The permission could not be changed.");
-        }
+    let act = ACTS.with_borrow_mut(|a| a.get_mut(code as usize).and_then(Option::take));
+    if let Some(act) = act {
+        sites::act(act);
+        go("Privacy");
     }
+}
+// Opens the settings of the site that the menu at the left of the address shows.
+pub unsafe fn manage() {
+    MANAGING.set(true);
     go("Privacy");
 }
 thread_local! {
@@ -274,14 +267,14 @@ fn memory() -> u64 {
 // The tabs to open again at the next start, with pinned tabs and groups.
 pub fn save_tabs(session: &Session) {
     if pref("restore", false) {
-        let _ = std::fs::write(data("tabs.txt"), written(session));
+        files::write("tabs.txt", &written(session));
     }
 }
 pub fn saved_tabs() -> Session {
     if !pref("restore", false) {
         return Session::default();
     }
-    read(&std::fs::read_to_string(data("tabs.txt")).unwrap_or_default())
+    read(&files::read("tabs.txt"))
 }
 fn written(s: &Session) -> String {
     let mut at = 0;
@@ -376,15 +369,18 @@ pub unsafe fn draw(name: &str, body: P) {
     }
     match name {
         "Privacy" if MANAGING.get() => {
-            caption("Site permissions");
-            let list = answers();
-            if list.is_empty() {
-                info("No site has a saved choice.");
+            option(body, &sites::heading(), "What sites may do and what they store on this PC.", "Back", false, 65);
+            ACTS.with_borrow_mut(Vec::clear);
+            for row in sites::rows() {
+                let buttons: Vec<_> = row.buttons.into_iter().map(|(label, on, act)| {
+                    let n = ACTS.with_borrow_mut(|a| {
+                        a.push(Some(act));
+                        a.len() - 1
+                    });
+                    (label, on, SITE + n)
+                }).collect();
+                card(body, &row.title, &row.detail, &buttons);
             }
-            for (i, (site, what, yes)) in list.iter().enumerate() {
-                card(body, site, &format!("{}: {what}", if *yes { "Allowed to" } else { "Blocked from trying to" }), &[("Reset", false, SITE + i)]);
-            }
-            option(body, "Done", "Back to privacy settings.", "Back", false, 65);
         }
         "Privacy" if IMPORTING.get() => {
             caption("Import from another browser");
@@ -428,7 +424,11 @@ pub unsafe fn draw(name: &str, body: P) {
             toggle(body, "Strict tracking prevention", "Limit cross-site tracking by known trackers.", pref("strict", false), 42);
             caption("Filter lists");
             toggle(body, "Automatic updates", "Check easylist.to every four days.", pref("lists", true), 72);
-            option(body, "List status", &panels::hide::status(), "Update now", true, 73);
+            {
+                let (v, status) = shield::lists::inspect();
+                option(body, "Filter lists", &format!("EasyList {}   ·   EasyPrivacy {}", v[0], v[1]), "Licenses", false, 12);
+                option(body, "List status", &status, "Update now", true, 73);
+            }
             info("Engine by Brave Software. Filter data by the EasyList authors.");
         }
         "Privacy" => {
@@ -437,7 +437,7 @@ pub unsafe fn draw(name: &str, body: P) {
             toggle(body, "Search suggestions", "Sends searches to your search engine as you type.", pref("suggest", true), 92);
             toggle(body, "Always use secure connections", "Try HTTPS first and ask before opening a site without it.", pref("secure", true), 66);
             toggle(body, "Let sites ask for access", "Camera, microphone, location and more. Off blocks every question.", pref("ask", true), 44);
-            option(body, "Site permissions", "Sites with choices of their own.", "Manage", false, 64);
+            option(body, "Site permissions", "Sites with settings of their own.", "Manage", false, 64);
             if !private() {
                 toggle(body, "Save browsing history", "Recent addresses, kept on this PC.", pref("history", true), 45);
                 toggle(body, "Ask where to save downloads", "When off, files go to your Downloads folder.", pref("confirm", false), 46);
@@ -497,14 +497,23 @@ pub unsafe fn draw(name: &str, body: P) {
             if list.is_empty() {
                 info("Nothing here yet.");
             }
-            for (file, state) in list {
-                card(body, &file, &state, &[]);
+            FILES.with_borrow_mut(Vec::clear);
+            for (i, e) in list.into_iter().enumerate() {
+                let mut buttons = vec![];
+                if !e.gone && !e.path.is_empty() {
+                    buttons.push(("Open folder", false, FILE + i * 2));
+                }
+                if e.line.is_some() {
+                    buttons.push(("Remove", false, FILE + i * 2 + 1));
+                }
+                card(body, &e.name, if e.gone { downloads::GONE } else { &e.detail }, &buttons);
+                FILES.with_borrow_mut(|f| f.push((e.path, e.line)));
             }
         }
         "History" if private() => info("Private windows do not save this list."),
         "History" => {
             filter(body, "Clear list", 7);
-            let text = std::fs::read_to_string(data("history.txt")).unwrap_or_default();
+            let text = files::read("history.txt");
             for line in text.lines().rev().take(LISTED) {
                 let (url, title) = line.split_once('\t').unwrap_or((line, ""));
                 let title = if title.is_empty() { url } else { title };
@@ -519,7 +528,7 @@ pub unsafe fn draw(name: &str, body: P) {
         "Bookmarks" if private() => info("Private windows do not save this list."),
         "Bookmarks" => {
             filter(body, "Clear list", 11);
-            for url in crate::rules::bookmarks(&data("bookmarks.txt")) {
+            for url in extra::marks() {
                 let n = linked.len();
                 let title = extra::bookmark_title(&url);
                 let (top, under) = if title.is_empty() { (url.as_str(), "") } else { (title.as_str(), url.as_str()) };
@@ -593,11 +602,11 @@ unsafe extern "C" fn import_act(_: P, code: P) {
     let list = importer::sources();
     let Some(source) = list.get(n / 2) else { return };
     let (what, added) = if n % 2 == 0 {
-        let added = importer::take_bookmarks(source, &data("bookmarks.txt"));
+        let added = importer::take_bookmarks(source);
         extra::bookmarks_changed();
         ("bookmarks", added)
     } else {
-        ("history pages", importer::take_history(source, &data("history.txt")))
+        ("history pages", importer::take_history(source))
     };
     extra::alert(&match added {
         Some(count) => format!("Imported {count} new {what} from {}.", source.name),
@@ -616,7 +625,7 @@ unsafe extern "C" fn act(pressed: P, code: P) {
                 dispatch(Event::Input(url));
             }
             (1, Some(url)) => {
-                if crate::rules::bookmark(&data("bookmarks.txt"), &url).is_err() {
+                if !extra::mark(&url) {
                     extra::alert("The bookmark could not be removed.");
                 }
                 extra::bookmarks_changed();
@@ -650,13 +659,9 @@ unsafe extern "C" fn act(pressed: P, code: P) {
                 command(Release);
             }
         }
-        6 => {
-            panels::set_blocking(!panels::blocking());
-            go(name);
-        }
         7 => {
             if ask::ask("Delete the whole history?\n\nThis cannot be undone.", "Delete", "Cancel", Kind::Danger) {
-                let _ = std::fs::remove_file(data("history.txt"));
+                files::remove("history.txt");
                 go(name);
             }
         }
@@ -671,7 +676,7 @@ unsafe extern "C" fn act(pressed: P, code: P) {
         91 => flip("warm", true, name),
         92 => flip("suggest", true, name),
         49 => flip("tools_side", true, name),
-        41 => panels::shield(pressed, NIL),
+        41 => shield::panel(pressed, NIL),
         42 => {
             flip("strict", false, name);
             apply_strict();
@@ -713,21 +718,23 @@ unsafe extern "C" fn act(pressed: P, code: P) {
             go("Privacy");
         }
         64 | 65 => {
-            MANAGING.set(code == 64);
+            // From one site back to the list, and from the list to the privacy settings.
+            let list = code == 64 || sites::close();
+            MANAGING.set(list);
             go("Privacy");
         }
         66 => flip("secure", true, name),
         70 => {
             flip("hide", true, name);
-            panels::hide::refresh();
+            
         }
         71 => {
             flip("fingers", false, name);
-            panels::renew_script();
+            shield::renew_script();
         }
         72 => flip("lists", true, name),
         73 => {
-            panels::hide::update(true);
+            shield::lists::update(true);
             go(name);
         }
         48 => {
@@ -752,8 +759,8 @@ unsafe extern "C" fn act(pressed: P, code: P) {
         }
         11 => {
             if ask::ask("Delete all bookmarks?\n\nThis cannot be undone.", "Delete", "Cancel", Kind::Danger) {
-                let _ = std::fs::remove_file(data("bookmarks.txt"));
-                let _ = std::fs::remove_file(data("bookmark-titles.txt"));
+                files::remove("bookmarks.txt");
+                files::remove("bookmark-titles.txt");
                 extra::bookmarks_changed();
                 go(name);
             }

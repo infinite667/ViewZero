@@ -124,7 +124,7 @@ pub fn new_tab(page: &str, click: Option<&Click>, to: &str) -> NewTab {
     }
 }
 // An ad trick: a click opens a copy of the page it was made on, and the link is never followed.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", test))]
 pub fn copy_of(from: &str, to: &str) -> bool {
     let page = |s: &str| s.split('#').next().unwrap_or_default().trim_end_matches('/').to_owned();
     !page(from).is_empty() && page(from) == page(to)
@@ -240,29 +240,36 @@ mod ports {
             })
         }
     }
-    // Bookmarks are a plain text file with one address on each line.
+    // Bookmarks are text with one address on each line.
+    #[cfg(any(target_os = "macos", test))]
     pub fn bookmarks(file: &std::path::Path) -> Vec<String> {
-        std::fs::read_to_string(file)
-            .unwrap_or_default()
-            .lines()
+        marks(&std::fs::read_to_string(file).unwrap_or_default())
+    }
+    pub fn marks(text: &str) -> Vec<String> {
+        text.lines()
             .filter(|s| allowed(s))
             .map(String::from)
             .collect()
     }
     // Adds the page, or removes it when it is already there.
-    pub fn bookmark(file: &std::path::Path, url: &str) -> std::io::Result<()> {
-        let mut list = bookmarks(file);
+    pub fn marked(text: &str, url: &str) -> String {
+        let mut list = marks(text);
         match list.iter().position(|s| s == url) {
             Some(i) => {
                 list.remove(i);
             }
             None => list.push(url.into()),
         }
+        list.join("\n")
+    }
+    #[cfg(any(target_os = "macos", test))]
+    pub fn bookmark(file: &std::path::Path, url: &str) -> std::io::Result<()> {
+        let text = marked(&std::fs::read_to_string(file).unwrap_or_default(), url);
         if let Some(folder) = file.parent() {
             std::fs::create_dir_all(folder)?;
         }
         let part = file.with_extension("part");
-        std::fs::write(&part, list.join("\n"))?;
+        std::fs::write(&part, text)?;
         std::fs::rename(part, file)
     }
 }

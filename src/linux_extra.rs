@@ -17,6 +17,8 @@ struct GError {
 }
 #[link(name = "gtk-3")]
 extern "C" {
+    fn gtk_popover_popup(p: P);
+    fn gtk_widget_queue_draw(w: P);
     fn gtk_window_fullscreen(w: P);
     fn gtk_window_unfullscreen(w: P);
     fn gtk_widget_show(p: P);
@@ -34,7 +36,7 @@ extern "C" {
     fn g_object_ref(p: P) -> P;
     fn g_object_set(p: P, name: Str, ...);
     fn g_signal_emit_by_name(p: P, name: Str, ...);
-    fn g_type_check_instance_is_a(p: P, kind: usize) -> i32;
+    fn g_object_new(kind: usize, name: Str, ...) -> P;
 }
 #[link(name = "gio-2.0")]
 extern "C" {
@@ -48,7 +50,6 @@ extern "C" {
     fn g_idle_add(f: unsafe extern "C" fn(P) -> i32, data: P) -> u32;
     fn g_timeout_add(ms: u32, f: unsafe extern "C" fn(P) -> i32, data: P) -> u32;
     fn g_timeout_add_seconds(s: u32, f: unsafe extern "C" fn(P) -> i32, data: P) -> u32;
-    fn g_get_user_data_dir() -> Str;
     fn g_get_home_dir() -> Str;
     fn g_get_user_special_dir(kind: i32) -> Str;
     fn g_date_time_new_now_local() -> P;
@@ -89,7 +90,6 @@ extern "C" {
 }
 #[link(name = "webkit2gtk-4.1")]
 extern "C" {
-    fn webkit_web_view_new_with_related_view(w: P) -> P;
     fn webkit_web_view_get_settings(w: P) -> P;
     fn webkit_settings_set_enable_developer_extras(s: P, on: i32);
     fn webkit_settings_set_enable_media_stream(s: P, on: i32);
@@ -117,11 +117,9 @@ extern "C" {
     fn webkit_navigation_action_is_user_gesture(a: P) -> i32;
     fn webkit_policy_error_quark() -> u32;
     fn webkit_network_error_quark() -> u32;
-    fn webkit_permission_request_allow(p: P);
-    fn webkit_geolocation_permission_request_get_type() -> usize;
-    fn webkit_user_media_permission_request_get_type() -> usize;
-    fn webkit_user_media_permission_is_for_audio_device(p: P) -> i32;
-    fn webkit_user_media_permission_is_for_video_device(p: P) -> i32;
+    fn webkit_user_content_manager_new() -> P;
+    fn webkit_settings_new() -> P;
+    fn webkit_web_view_get_type() -> usize;
 }
 
 const FPS: u32 = 15;
@@ -132,6 +130,7 @@ pub struct Popup {
     // The page that opened it, so the new tab is placed beside that one.
     pub opener: u64,
     pub behind: bool,
+    from: String,
     view: P,
 }
 struct Recorder {
@@ -145,12 +144,12 @@ thread_local! {
     pub static GUARD: RefCell<Guard> = RefCell::default();
     pub static OPENERS: RefCell<Openers> = RefCell::default();
     // The last click in the pages of each content manager, and when it was.
-    static CLICKS: RefCell<HashMap<usize, (Instant, rules::Click)>> = RefCell::default();
+    static CLICKS: RefCell<HashMap<usize, (Instant, rules::Click, bool)>> = RefCell::default();
     // Empty tabs from a doubtful click: the page and the frame behind them.
     static DOUBT: RefCell<HashMap<usize, (Instant, String, String)>> = RefCell::default();
-    static POPUPS: RefCell<Vec<(u64, P)>> = const { RefCell::new(vec![]) };
-    static ANSWERS: RefCell<HashMap<(String, String), bool>> = RefCell::default();
-    static ASKING: RefCell<Vec<(P, P, String)>> = const { RefCell::new(vec![]) };
+    static POPUPS: RefCell<Vec<(u64, P, String)>> = const { RefCell::new(vec![]) };
+    // Tabs that a page opened, and which page it was.
+    static OPENED: RefCell<HashMap<usize, (Instant, String)>> = RefCell::default();
     // Pages the person typed in. They are never unloaded.
     static TYPED: RefCell<HashSet<usize>> = RefCell::default();
     static CURRENT: Cell<P> = const { Cell::new(NIL) };
@@ -176,40 +175,92 @@ pub fn front_view() -> Option<P> {
 
 // ---- Popups
 pub fn popup(id: u64, p: Popup) {
-    POPUPS.with_borrow_mut(|q| q.push((id, p.view)));
+    POPUPS.with_borrow_mut(|q| q.push((id, p.view, p.from)));
 }
-pub fn take_popup(id: u64) -> Option<P> {
+pub fn take_popup(id: u64) -> Option<(P, String)> {
     POPUPS.with_borrow_mut(|q| {
-        q.iter()
-            .position(|(n, _)| *n == id)
-            .map(|i| q.swap_remove(i).1)
+        let i = q.iter().position(|p| p.0 == id)?;
+        let (_, view, from) = q.swap_remove(i);
+        Some((view, from))
     })
 }
 unsafe extern "C" fn open_popup(w: P, action: P, id: P) -> P {
     let url = string(webkit_uri_request_get_uri(webkit_navigation_action_get_request(action)));
     let blank = url.is_empty() || url == "about:blank";
-    if webkit_navigation_action_is_user_gesture(action) == 0 || !(allowed(&url) || blank) {
+    let from = string(webkit_web_view_get_uri(w));
+    let choice = sites::of(&from, "popups");
+    let free = choice == Some(true);
+    if choice == Some(false) || !(free || webkit_navigation_action_is_user_gesture(action) != 0) || !(allowed(&url) || blank) {
         return NIL;
     }
-    let from = string(webkit_web_view_get_uri(w));
     let manager = webkit_web_view_get_user_content_manager(w) as usize;
-    let (verdict, frame) = CLICKS.with_borrow(|all| {
-        let click = all.get(&manager).filter(|(at, _)| panels::blocking() && at.elapsed().as_secs() < 6).map(|c| &c.1);
+    let guarded = !free && shield::guards(w);
+    let (verdict, frame, link) = CLICKS.with_borrow(|all| {
+        let recent = all.get(&manager).filter(|(at, ..)| at.elapsed().as_secs() < 6);
+        // "Open link in new tab" from the menu is a clear wish, so no rule applies to it.
+        let chosen = all.get(&manager).is_some_and(|(at, c, menu)| *menu && at.elapsed().as_secs() < 30 && c.link == url);
+        let click = recent.filter(|_| guarded).map(|c| &c.1);
         let frame = click.filter(|c| !c.empty).map_or_else(|| from.clone(), |c| c.frame.clone());
-        (rules::new_tab(&from, click, &url), frame)
+        let link = click.map(|c| c.link.clone()).unwrap_or_default();
+        if chosen || !guarded {
+            (rules::NewTab::Open, frame, link)
+        } else if shield::lists::popup(&url, &from) || rules::copy_of(&from, &url) {
+            (rules::NewTab::Block, frame, link)
+        } else {
+            (rules::new_tab(&from, click, &url), frame, link)
+        }
     });
     if verdict == rules::NewTab::Block {
-        panels::note(w, &url);
+        shield::note(w, &url);
+        // The page opened a copy of itself in place of the link, so ViewZero follows the link.
+        if rules::copy_of(&from, &url) && allowed(&link) && !rules::copy_of(&from, &link) {
+            webkit_web_view_load_uri(w, c(&link).as_ptr());
+        }
         return NIL;
     }
-    // A related view keeps the link to the page that opened it. Sign-in windows need it.
-    let view = webkit_web_view_new_with_related_view(w);
+    let view = new_view(w);
     if verdict == rules::NewTab::Watch {
         DOUBT.with_borrow_mut(|d| d.insert(view as usize, (Instant::now(), from.clone(), frame)));
     }
-    OPENERS.with_borrow_mut(|o| o.opened(w as usize, from));
-    dispatch(Event::Popup(Popup { url, opener: id as u64, behind: false, view }));
+    if guarded {
+        OPENED.with_borrow_mut(|o| o.insert(view as usize, (Instant::now(), from.clone())));
+    }
+    OPENERS.with_borrow_mut(|o| o.opened(w as usize, from.clone()));
+    dispatch(Event::Popup(Popup { url, opener: id as u64, behind: false, from, view }));
     view
+}
+// Each view has settings and a content manager of its own, so that every site can have its own
+// rules. A related view keeps the link to the page that opened it. Sign-in windows need it.
+pub unsafe fn new_view(opener: P) -> P {
+    let (manager, settings) = (webkit_user_content_manager_new(), webkit_settings_new());
+    let (name, value) = if opener.is_null() { (c"web-context", CONTEXT.get()) } else { (c"related-view", opener) };
+    let view = g_object_new(
+        webkit_web_view_get_type(),
+        name.as_ptr(),
+        value,
+        c"user-content-manager".as_ptr(),
+        manager,
+        c"settings".as_ptr(),
+        settings,
+        NIL,
+    );
+    g_object_unref(manager);
+    g_object_unref(settings);
+    view
+}
+// A new tab that turned out to be an advert after it had opened on a harmless address.
+unsafe fn advert(w: P, id: u64, url: &str) -> bool {
+    let Some((at, page)) = OPENED.with_borrow(|o| o.get(&(w as usize)).cloned()) else { return false };
+    if at.elapsed().as_secs() >= 10 {
+        OPENED.with_borrow_mut(|o| o.remove(&(w as usize)));
+        return false;
+    }
+    if !shield::enabled(&rules::hostname(&page)) || !shield::lists::popup(url, &page) {
+        return false;
+    }
+    webkit_web_view_stop_loading(w);
+    g_idle_add(close_later, id as usize as P);
+    true
 }
 unsafe extern "C" fn close_later(id: P) -> i32 {
     dispatch(Event::CloseId(id as u64));
@@ -221,10 +272,10 @@ pub unsafe fn doubtful(w: P, id: u64, url: &str) -> bool {
         return false;
     }
     let Some((at, page, frame)) = DOUBT.with_borrow_mut(|d| d.remove(&(w as usize))) else { return false };
-    if at.elapsed().as_secs() >= 10 || !panels::blocking() || !rules::stranger(&page, &frame, url) {
+    if at.elapsed().as_secs() >= 10 || !shield::enabled(&rules::hostname(&page)) || !rules::stranger(&page, &frame, url) {
         return false;
     }
-    panels::note(w, url);
+    shield::note(w, url);
     // Closed a moment later: the view is still busy with this navigation.
     g_idle_add(close_later, id as usize as P);
     true
@@ -235,7 +286,7 @@ pub unsafe fn page_click(manager: P, report: &str) {
     let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
     let flag = |key: &str| v[key].as_bool().unwrap_or_default();
     let click = rules::Click { top: flag("top"), empty: flag("empty"), frame: text("frame"), useful: flag("useful"), link: text("link") };
-    CLICKS.with_borrow_mut(|all| all.insert(manager as usize, (Instant::now(), click)));
+    CLICKS.with_borrow_mut(|all| all.insert(manager as usize, (Instant::now(), click, flag("menu"))));
 }
 unsafe extern "C" fn playing(w: P, _: P, id: P) {
     dispatch(Event::Playing(id as u64, webkit_web_view_is_playing_audio(w) != 0));
@@ -252,6 +303,9 @@ pub unsafe fn redirect(w: P, id: u64, url: &str) -> bool {
     }
     if OPENERS.with_borrow(|o| o.advert(w as usize, false, url)) {
         webkit_web_view_stop_loading(w);
+        return true;
+    }
+    if advert(w, id, url) {
         return true;
     }
     if !vault::page::pref("secure", true) {
@@ -340,6 +394,8 @@ unsafe extern "C" fn typed(w: P, _: P, _: P) -> i32 {
 pub fn forget(w: P) {
     OPENERS.with_borrow_mut(|o| o.clear(w as usize));
     TYPED.with_borrow_mut(|t| t.remove(&(w as usize)));
+    OPENED.with_borrow_mut(|o| o.remove(&(w as usize)));
+    DOUBT.with_borrow_mut(|o| o.remove(&(w as usize)));
     if CURRENT.get() == w {
         CURRENT.set(NIL);
     }
@@ -423,60 +479,6 @@ unsafe extern "C" fn undock(_: P, _: P) {
         g_object_unref(view);
     }
 }
-unsafe extern "C" fn permission(w: P, r: P, _: P) -> i32 {
-    if !vault::page::pref("ask", true) {
-        webkit_permission_request_deny(r);
-        return 1;
-    }
-    let mut what = vec![];
-    if g_type_check_instance_is_a(r, webkit_geolocation_permission_request_get_type()) != 0 {
-        what.push("know your location");
-    }
-    if g_type_check_instance_is_a(r, webkit_user_media_permission_request_get_type()) != 0 {
-        if webkit_user_media_permission_is_for_video_device(r) != 0 {
-            what.push("use your camera");
-        }
-        if webkit_user_media_permission_is_for_audio_device(r) != 0 {
-            what.push("use your microphone");
-        }
-    }
-    if what.is_empty() || w != page() {
-        webkit_permission_request_deny(r);
-        return 1;
-    }
-    // Ask outside this callback, because a dialog runs its own event loop.
-    ASKING.with_borrow_mut(|q| q.push((g_object_ref(r), g_object_ref(w), what.join(" and "))));
-    g_idle_add(ask, NIL);
-    1
-}
-unsafe extern "C" fn ask(_: P) -> i32 {
-    for (request, w, what) in ASKING.take() {
-        let allow = w == page()
-            && rules::origin(&string(webkit_web_view_get_uri(w))).is_some_and(|site| {
-                let key = (site.clone(), what.clone());
-                // A private window keeps its answers in memory only.
-                let known = if private() { ANSWERS.with_borrow(|a| a.get(&key).copied()) } else { vault::page::answer(&key.0, &key.1) };
-                known.unwrap_or_else(|| {
-                    let yes = ask::ask(&format!("Allow {site} to {what}?\n\nViewZero remembers your answer. Change it in Privacy, under Site permissions."), "Allow", "Block", Kind::Careful);
-                    if private() {
-                        ANSWERS.with_borrow_mut(|a| a.insert(key, yes));
-                    } else {
-                        vault::page::keep_answer(&key.0, &key.1, yes);
-                    }
-                    yes
-                })
-            });
-        if allow {
-            webkit_permission_request_allow(request);
-        } else {
-            webkit_permission_request_deny(request);
-        }
-        g_object_unref(request);
-        g_object_unref(w);
-    }
-    0
-}
-
 pub unsafe fn no_article() {
     toast("There is no article on this page to read");
 }
@@ -495,7 +497,7 @@ const TOOLS: [&str; 5] = [
 ];
 unsafe extern "C" fn context_menu(_: P, menu: P, _: P, _: P, _: P) -> i32 {
     webkit_context_menu_append(menu, webkit_context_menu_item_new_separator());
-    let saved = ADDRESS.with_borrow(|a| rules::bookmarks(&bookmark_file()).contains(a));
+    let saved = ADDRESS.with_borrow(|a| marks().contains(a));
     for (i, label) in TOOLS.iter().enumerate() {
         let label = match i {
             0 if private() => continue,
@@ -536,7 +538,7 @@ pub unsafe fn tool(i: usize) {
     match i {
         0 => {
             let url = ADDRESS.with_borrow(|a| a.clone());
-            if !private() && allowed(&url) && rules::bookmark(&bookmark_file(), &url).is_err() {
+            if !private() && allowed(&url) && !mark(&url) {
                 alert("The bookmark could not be saved.");
             }
             name_bookmark(&url, &string(webkit_web_view_get_title(w)));
@@ -592,8 +594,12 @@ unsafe extern "C" fn source_ready(r: P, res: P, _: P) {
 thread_local! {
     static MARKS_DIRTY: Cell<bool> = const { Cell::new(true) };
 }
-fn bookmark_file() -> PathBuf {
-    PathBuf::from(unsafe { string(g_get_user_data_dir()) }).join("viewzero/bookmarks.txt")
+pub fn marks() -> Vec<String> {
+    rules::marks(&files::read("bookmarks.txt"))
+}
+// Adds the page, or removes it when it is already there.
+pub fn mark(url: &str) -> bool {
+    files::change("bookmarks.txt", |old| rules::marked(old, url))
 }
 unsafe fn show_bookmarks() {
     if !MARKS_DIRTY.replace(false) {
@@ -604,7 +610,7 @@ unsafe fn show_bookmarks() {
         return;
     }
     gtk_container_foreach(menu, remove, NIL);
-    for (n, url) in rules::bookmarks(&bookmark_file()).iter().enumerate() {
+    for (n, url) in marks().iter().enumerate() {
         let short: String = url.chars().take(48).collect();
         let item = gtk_menu_item_new_with_label(c(&short).as_ptr());
         on(item, "activate", open_bookmark as P, n);
@@ -613,34 +619,31 @@ unsafe fn show_bookmarks() {
     gtk_widget_show_all(menu);
 }
 unsafe extern "C" fn open_bookmark(_: P, n: P) {
-    if let Some(url) = rules::bookmarks(&bookmark_file()).get(n as usize) {
+    if let Some(url) = marks().get(n as usize) {
         dispatch(Event::Input(url.clone()));
     }
 }
 
 // Page titles of bookmarks, in a file of their own so the bookmark list keeps its format.
-fn title_file() -> PathBuf {
-    bookmark_file().with_file_name("bookmark-titles.txt")
-}
 pub fn bookmark_title(url: &str) -> String {
-    let all = std::fs::read_to_string(title_file()).unwrap_or_default();
+    let all = files::read("bookmark-titles.txt");
     all.lines().filter_map(|l| l.split_once('\t')).find(|l| l.0 == url).map(|l| l.1.into()).unwrap_or_default()
 }
 // Remembers the title when the page is bookmarked, and forgets those of removed bookmarks.
 fn name_bookmark(url: &str, title: &str) {
-    let marks = rules::bookmarks(&bookmark_file());
+    let marks = marks();
     let title: String = title.chars().filter(|c| !c.is_control()).take(120).collect();
     if title.is_empty() || !marks.iter().any(|m| m == url) || bookmark_title(url) == title {
         return;
     }
-    let old = std::fs::read_to_string(title_file()).unwrap_or_default();
+    let old = files::read("bookmark-titles.txt");
     let mut lines: Vec<&str> = old
         .lines()
         .filter(|l| l.split_once('\t').is_some_and(|l| l.0 != url && marks.iter().any(|m| m == l.0)))
         .collect();
     let new = format!("{url}\t{title}");
     lines.push(&new);
-    let _ = std::fs::write(title_file(), lines.join("\n") + "\n");
+    files::write("bookmark-titles.txt", &(lines.join("\n") + "\n"));
 }
 pub unsafe fn bookmarks_changed() {
     MARKS_DIRTY.set(true);
@@ -677,13 +680,14 @@ pub unsafe fn address_buttons(address: P) {
 }
 pub unsafe fn mark_address(url: &str, home: bool) {
     let page = !home && allowed(url);
-    let saved = page && rules::bookmarks(&bookmark_file()).iter().any(|m| m == url);
+    let saved = page && marks().iter().any(|m| m == url);
     if LIT.replace(Some(saved)) != Some(saved) {
         let image = art::icon(if saved { "starred" } else { "star" });
         gtk_widget_set_visible(image, 1);
         gtk_button_set_image(STAR.get(), image);
     }
     gtk_widget_set_visible(STAR.get(), (page && !private()) as i32);
+    sites::mark(url, page);
     gtk_widget_set_visible(KEY.get(), (!home && !private() && vault::key()) as i32);
 }
 
@@ -943,7 +947,7 @@ pub unsafe fn install(w: P, id: u64) {
     on(w, "load-failed-with-tls-errors", untrusted as P, n);
     on(w, "web-process-terminated", crashed as P, n);
     on(w, "notify::title", titled as P, n);
-    on(w, "permission-request", permission as P, 0);
+    on(w, "permission-request", sites::permission as P, 0);
     let inspector = webkit_web_view_get_inspector(w);
     on(inspector, "attach", dock as P, 0);
     on(inspector, "closed", undock as P, 0);
@@ -1014,4 +1018,21 @@ pub unsafe fn show(t: &Tab, links: P) -> Option<&'static str> {
         gtk_widget_show(page());
     }
     title
+}
+// When the person last clicked on this page.
+pub unsafe fn last_click(w: P) -> Option<Instant> {
+    let manager = webkit_web_view_get_user_content_manager(w) as usize;
+    CLICKS.with_borrow(|all| all.get(&manager).map(|c| c.0))
+}
+// Opens a small panel. A page that stands still is drawn again under it, because the engine leaves
+// black corners around the panel otherwise.
+pub unsafe fn show_panel(panel: P) {
+    unsafe extern "C" fn again(_: P) -> i32 {
+        gtk_widget_queue_draw(WIN.get());
+        0
+    }
+    gtk_popover_popup(panel);
+    for after in [30, 120, 300] {
+        g_timeout_add(after, again, NIL);
+    }
 }

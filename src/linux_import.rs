@@ -1,8 +1,8 @@
 // Copies bookmarks and history from another browser on this PC. ViewZero reads a copy of the
 // other browser's files, so nothing in that browser changes.
 use super::*;
-use crate::{browser::allowed, rules::bookmarks};
-use std::{ffi::c_char, os::unix::fs::OpenOptionsExt, path::{Path, PathBuf}, collections::HashSet, io::Write};
+use crate::browser::allowed;
+use std::{ffi::c_char, path::{Path, PathBuf}, collections::HashSet};
 
 #[link(name = "sqlite3")]
 extern "C" {
@@ -118,7 +118,7 @@ fn walk(v: &serde_json::Value, out: &mut Vec<String>) {
     }
 }
 // Adds the bookmarks that are not there yet and returns how many.
-pub fn take_bookmarks(source: &Source, file: &Path) -> Option<usize> {
+pub fn take_bookmarks(source: &Source) -> Option<usize> {
     let found = if source.firefox {
         query(&source.folder.join("places.sqlite"), "SELECT p.url,'' FROM moz_bookmarks b JOIN moz_places p ON p.id=b.fk WHERE b.type=1 ORDER BY b.dateAdded")?.into_iter().map(|r| r.0).collect()
     } else {
@@ -130,23 +130,22 @@ pub fn take_bookmarks(source: &Source, file: &Path) -> Option<usize> {
         }
         list
     };
-    let mut list = bookmarks(file);
+    let mut list = extra::marks();
     let mut have: HashSet<String> = list.iter().cloned().collect();
     let before = list.len();
     list.extend(found.into_iter().filter(|u: &String| allowed(u) && !u.contains('\n') && have.insert(u.clone())));
-    std::fs::create_dir_all(file.parent()?).ok()?;
-    std::fs::write(file, list.join("\n")).ok()?;
+    files::write("bookmarks.txt", &list.join("\n")).then_some(())?;
     Some(list.len() - before)
 }
 // The history file has the oldest page first. Imported pages go before those of ViewZero.
-pub fn take_history(source: &Source, file: &Path) -> Option<usize> {
+pub fn take_history(source: &Source) -> Option<usize> {
     let (name, sql) = if source.firefox {
         ("places.sqlite", "SELECT url,title FROM moz_places WHERE last_visit_date>0 AND hidden=0 ORDER BY last_visit_date DESC LIMIT 3000")
     } else {
         ("History", "SELECT url,title FROM urls WHERE hidden=0 AND last_visit_time>0 ORDER BY last_visit_time DESC LIMIT 3000")
     };
     let found = query(&source.folder.join(name), sql)?;
-    let old = std::fs::read_to_string(file).unwrap_or_default();
+    let old = files::read("history.txt");
     let mut have: HashSet<String> = old.lines().map(|l| l.split('\t').next().unwrap_or(l).to_owned()).collect();
     let mut new: Vec<String> = found
         .into_iter()
@@ -157,11 +156,7 @@ pub fn take_history(source: &Source, file: &Path) -> Option<usize> {
     new.reverse();
     let added = new.len();
     new.extend(old.lines().map(String::from));
-    std::fs::create_dir_all(file.parent()?).ok()?;
-    let mut out = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(file).ok()?;
-    out.write_all(new.join("\n").as_bytes()).ok()?;
-    if !old.is_empty() && old.ends_with('\n') || old.is_empty() && added > 0 {
-        out.write_all(b"\n").ok()?;
-    }
-    Some(added)
+    let mut text = new.join("\n");
+    text.push('\n');
+    files::write("history.txt", &text).then_some(added)
 }

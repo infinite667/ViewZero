@@ -33,14 +33,16 @@ const HISTORY: u8 = 1;
 const COOKIES: u8 = 2;
 const CACHE: u8 = 4;
 const DOWNLOADS: u8 = 8;
+const SITES: u8 = 16;
 // WebKitGTK's number for cookies among its kinds of data.
 const ENGINE_COOKIES: u32 = 256;
 const RANGES: [(&str, u64); 5] = [("Last 15 min", 900), ("Last hour", 3600), ("24 hours", 86400), ("7 days", 604800), ("All time", 0)];
-const KINDS: [(u8, &str, &str); 4] = [
+const KINDS: [(u8, &str, &str); 5] = [
     (HISTORY, "Browsing history", "exit_history"),
     (COOKIES, "Cookies and other site data", "exit_cookies"),
     (CACHE, "Cached images and files", "exit_cache"),
     (DOWNLOADS, "Download history", "exit_downloads"),
+    (SITES, "Site and Shields settings", ""),
 ];
 #[derive(Clone, Copy)]
 struct Menu {
@@ -58,23 +60,8 @@ thread_local! {
 }
 
 // ---- Files
-fn data(name: &str) -> PathBuf {
-    PathBuf::from(unsafe { string(g_get_user_data_dir()) }).join("viewzero").join(name)
-}
-fn write(name: &str, text: &str) {
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = data(name);
-    if let Some(folder) = path.parent() {
-        let _ = std::fs::create_dir_all(folder);
-    }
-    let file = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(path);
-    if let Ok(mut file) = file {
-        let _ = std::io::Write::write_all(&mut file, text.as_bytes());
-    }
-}
-fn read(name: &str) -> String {
-    std::fs::read_to_string(data(name)).unwrap_or_default()
-}
+use files::path as data;
+use files::{read, remove};
 fn seconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
@@ -87,12 +74,12 @@ fn since(range: usize) -> u64 {
 }
 // When each address was last visited, so that history can be deleted by time.
 pub fn record(url: &str) {
-    let old = read("visits.txt");
-    let mut lines: Vec<&str> = old.lines().filter(|l| l.split_once('\t').is_some_and(|v| v.1 != url)).collect();
-    let new = format!("{}\t{url}", seconds());
-    lines.push(&new);
-    let from = lines.len().saturating_sub(5000);
-    write("visits.txt", &lines[from..].join("\n"));
+    files::change("visits.txt", |old| {
+        let mut lines: Vec<&str> = old.lines().filter(|l| l.split_once('\t').is_some_and(|v| v.1 != url)).collect();
+        let new = format!("{}\t{url}", seconds());
+        lines.push(&new);
+        lines[lines.len().saturating_sub(5000)..].join("\n")
+    });
 }
 fn visited_since(visits: &str, from: u64) -> HashSet<&str> {
     visits
@@ -112,17 +99,17 @@ fn without(history: &str, gone: &HashSet<&str>) -> String {
 }
 fn forget_history(from: u64) {
     if from == 0 {
-        let _ = std::fs::remove_file(data("history.txt"));
-        let _ = std::fs::remove_file(data("visits.txt"));
+        remove("history.txt");
+        remove("visits.txt");
     } else {
         let visits = read("visits.txt");
         let gone = visited_since(&visits, from);
-        write("history.txt", &without(&read("history.txt"), &gone));
+        files::write("history.txt", &without(&read("history.txt"), &gone));
         let kept: Vec<&str> = visits.lines().filter(|l| l.split_once('\t').is_some_and(|v| !gone.contains(v.1))).collect();
-        write("visits.txt", &kept.join("\n"));
+        files::write("visits.txt", &kept.join("\n"));
     }
     // The tabs to open again are addresses too.
-    let _ = std::fs::remove_file(data("tabs.txt"));
+    remove("tabs.txt");
 }
 
 // ---- Deleting
@@ -153,6 +140,10 @@ unsafe fn delete(what: u8, from: u64) -> bool {
     }
     if what & DOWNLOADS != 0 {
         downloads::forget(from);
+    }
+    if what & SITES != 0 {
+        sites::forget();
+        shield::forget_choices();
     }
     let mut types = 0;
     if what & COOKIES != 0 {
@@ -189,7 +180,7 @@ fn saved() -> u8 {
     if private() {
         return 0;
     }
-    KINDS.iter().filter(|k| vault::page::pref(k.2, false)).map(|k| k.0).sum()
+    KINDS.iter().filter(|k| !k.2.is_empty() && vault::page::pref(k.2, false)).map(|k| k.0).sum()
 }
 // Whether another normal ViewZero window is open.
 fn another() -> bool {
@@ -217,7 +208,7 @@ pub unsafe fn begin() {
         delete(what & (HISTORY | DOWNLOADS), 0);
         g_idle_add(overdue, NIL);
     }
-    write("exit_due", "");
+    let _ = std::fs::write(data("exit_due"), "");
 }
 // After the last window has closed.
 pub unsafe fn leaving() {
@@ -286,6 +277,11 @@ unsafe fn about(kind: u8, m: Menu) -> String {
                 mb => format!("Less than {} MB", mb + 1),
             }
         }
+        (_, SITES) => match sites::count() {
+            0 => "None".into(),
+            1 => "1 choice".into(),
+            n => format!("{n} choices"),
+        },
         _ => match downloads::count(from) {
             0 => "None. Your files are never deleted".into(),
             1 => "1 item. The file itself stays".into(),
@@ -335,7 +331,11 @@ unsafe fn draw() {
         gtk_box_pack_start(body, ranges, 0, 0, 0);
     }
     let ticks = if m.exit { m.later } else { m.now };
-    for (i, (kind, name, _)) in KINDS.iter().enumerate() {
+    for (i, (kind, name, key)) in KINDS.iter().enumerate() {
+        // The choices for sites have no switch for the exit, as on Windows.
+        if m.exit && key.is_empty() {
+            continue;
+        }
         let tick = gtk_check_button_new();
         let words = gtk_box_new(1, 0);
         label(words, name, "site");
@@ -389,14 +389,14 @@ unsafe extern "C" fn act(code: P) -> i32 {
             }
         }
         5 => {
-            for (kind, _, key) in KINDS {
+            for (kind, _, key) in KINDS.into_iter().filter(|k| !k.2.is_empty()) {
                 if vault::page::pref(key, false) != (m.later & kind != 0) {
                     vault::page::flip_pref(key);
                 }
             }
             // The engine already holds data from before this choice.
             if m.later != 0 {
-                write("exit_due", "");
+                let _ = std::fs::write(data("exit_due"), "");
             }
             gtk_widget_destroy(WINDOW.get());
             return 0;
