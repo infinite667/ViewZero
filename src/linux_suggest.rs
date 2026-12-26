@@ -150,7 +150,7 @@ fn saved() -> Vec<Found> {
         return vec![];
     }
     let visits = clear::visits();
-    let found = |url: &str, title: String, bookmark| Found {
+    let found = |url: &str, title: String, bookmark: bool| Found {
         // The × is for history. A bookmark has its own page.
         id: !bookmark as i64,
         visits: visits.get(url).copied().unwrap_or(1),
