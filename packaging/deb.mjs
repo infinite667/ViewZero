@@ -1,6 +1,9 @@
 // Portable Debian package writer. Uses only Node's built-in modules.
 import { readFileSync as read, writeFileSync, mkdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
+import { execFileSync } from 'node:child_process';
+// The torrent downloader is a program of its own, as on Windows.
+execFileSync('cargo',['build','--release','--locked','--target-dir','target'],{cwd:'torrent',stdio:'inherit'});
 const bin = read(process.argv[2] || 'target/release/viewzero');
 if (bin.subarray(0,6).toString('hex') !== '7f454c460201' || bin.readUInt16LE(18)!==62)
   throw Error('Expected a 64-bit Linux x86 executable');
