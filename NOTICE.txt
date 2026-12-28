@@ -10,11 +10,16 @@ Mozilla Public License 2.0 https://mozilla.org/MPL/2.0/
 EasyList and EasyPrivacy are by The EasyList authors (https://easylist.to/).
 These lists are used under Creative Commons Attribution-ShareAlike 3.0 Unported.
 https://creativecommons.org/licenses/by-sa/3.0/
-The application compiles the two lists to an optimized representation. The
-compiled list data is provided under the same license. Original filter lists
+The application carries the two lists as compressed text. The list data is
+provided under the same license. Original filter lists
 https://easylist.to/easylist/easylist.txt
 https://easylist.to/easylist/easyprivacy.txt
 Local snapshots and versions can differ from these current sources.
+
+The list of domain endings in assets/suffixes.txt is the Public Suffix List by Mozilla and its
+contributors, sorted and in ASCII form.
+Mozilla Public License 2.0 https://mozilla.org/MPL/2.0/
+https://publicsuffix.org/list/
 
 Torrents on Windows use librqbit 9.1.0 by Igor Katson, unmodified.
 Apache License 2.0 https://www.apache.org/licenses/LICENSE-2.0

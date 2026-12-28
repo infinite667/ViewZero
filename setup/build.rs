@@ -6,6 +6,9 @@ fn pack(data: &[u8]) -> Vec<u8> {
     unsafe {
         let mut h = Default::default();
         assert!(CreateCompressor(COMPRESS_ALGORITHM_LZMS, std::ptr::null(), &mut h) != 0);
+        // One block for all of it. The usual size cuts it into pieces that cannot share anything.
+        let block = data.len().next_power_of_two().clamp(1 << 20, 1 << 26) as u32;
+        assert!(SetCompressorInformation(h, COMPRESS_INFORMATION_CLASS_BLOCK_SIZE, (&raw const block).cast(), 4) != 0);
         let mut out = vec![0u8; data.len() + 65536];
         let mut size = 0;
         let ok = Compress(
@@ -58,7 +61,7 @@ fn main() {
 
     println!("cargo:rerun-if-changed=../assets/viewzero.ico");
     println!("cargo:rerun-if-changed=../packaging/version.rs");
-    println!("cargo:rerun-if-changed=../assets/dusk.jpg");
+    println!("cargo:rerun-if-changed=../assets/dusk-small.jpg");
     let ico = fs::read("../assets/viewzero.ico").unwrap();
     let mut res = version::start();
     let count = u16::from_le_bytes([ico[4], ico[5]]);

@@ -88,6 +88,8 @@ mod extension;
 mod lists;
 #[path = "panel.rs"]
 mod panel;
+#[path = "find.rs"]
+mod find;
 #[path = "question.rs"]
 mod question;
 #[path = "stray.rs"]
@@ -718,6 +720,7 @@ fn layout() {
         bounds(&c);
     }
     dock::place();
+    find::place();
     redraw();
 }
 fn redraw() {
@@ -753,6 +756,7 @@ pub fn render(b: &Browser, update: bool) {
         reader::soon();
     }
     dock::tabs(&open, t.generation);
+    find::page(shown, t.url.is_empty() || t.error.is_some());
     if update {
         panel::passwords::page_changed();
         suggest::hide();
@@ -816,6 +820,8 @@ fn shortcut(key: u32) -> Option<Command> {
                 85 => Some(Utility(site::VIEW_SOURCE)),
                 68 | 72 | 74 | 80 | 187 | 189 | 48 | 188 => Some(Utility(key)),
                 78 => Some(WindowMode(shift)),
+                70 if !shift && find::able() => Some(Utility(find::OPEN)),
+                71 if find::able() => Some(Utility(if shift { find::PREVIOUS } else { find::NEXT })),
                 76 => Some(Focus),
                 84 => Some(if shift { Reopen } else { New }),
                 87 => Some(Close),
@@ -831,6 +837,9 @@ fn shortcut(key: u32) -> Option<Command> {
                 36 => Some(Home),
                 _ => None,
             };
+        }
+        if key == 114 && find::able() {
+            return Some(Utility(if GetKeyState(16) < 0 { find::PREVIOUS } else { find::NEXT }));
         }
         if key == 122 || key == 123 {
             Some(Utility(key))
@@ -886,7 +895,11 @@ unsafe extern "system" fn edit_proc(
         GetClientRect(win, &mut r);
         SetBkMode(dc, TRANSPARENT as i32);
         let main = win == SEARCH.get();
-        let hint = format!("Search {} or {}", engine().name, if main { "type a URL" } else { "enter an address" });
+        let hint = if win == find::field() {
+            "Find in page".into()
+        } else {
+            format!("Search {} or {}", engine().name, if main { "type a URL" } else { "enter an address" })
+        };
         text(
             dc,
             r,
@@ -901,6 +914,11 @@ unsafe extern "system" fn edit_proc(
     }
     if msg == WM_SETFOCUS || msg == WM_KILLFOCUS {
         redraw();
+        InvalidateRect(GetParent(win), null(), 0);
+    }
+    // The rest is for addresses and searches.
+    if win == find::field() {
+        return result;
     }
     match msg {
         WM_KILLFOCUS => suggest::hide(),
@@ -1064,6 +1082,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             if let Some(c) = SCREEN.with_borrow(|s| s.controller.clone()) {
                 let _ = c.NotifyParentWindowPositionChanged();
             }
+            find::place();
             dock::place();
         }
         WM_ERASEBKGND => return 1,
@@ -1467,6 +1486,9 @@ pub fn run() {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
+                if find::key(msg.hwnd, msg.wParam as u32) {
+                    continue;
+                }
                 let edit = msg.hwnd == EDIT.get() || msg.hwnd == SEARCH.get();
                 if edit && suggest::key(msg.hwnd, msg.wParam as u32) {
                     continue;

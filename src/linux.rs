@@ -1121,10 +1121,12 @@ pub fn run() {
     #clear check:checked { background-color:#8456f0; border-color:#8456f0; }
     #clear button#main { background-image:none; background-color:#8456f0; border-color:#8456f0; color:#ffffff; }
     #clear button:disabled { background-color:#2a2733; } #clear button:disabled label { color:#7d778b; }
-    #find { background-color:#14121b; border:1px solid #3d3654; border-radius:10px; padding:6px; }
-    #find label { background-color:transparent; color:#bab5c9; }
-    #find button { min-width:24px; min-height:24px; padding:2px 6px; border:none; background-color:#353043; }
-    #find entry { min-height:28px; background-color:#101016; border:1px solid #2a2734; }
+    #find { background-color:#16141c; border:1px solid #484057; border-radius:12px; padding:8px 10px; }
+    #find entry { min-height:30px; padding:0 10px; background-color:#101016; border:1px solid #2a2734; border-radius:9px; }
+    #find entry:focus { border-color:#af86ff; }
+    #find label { background-color:transparent; color:#a39eaf; } #find #none { color:#ff8b9b; }
+    #find button { min-width:28px; min-height:28px; padding:0; border:none; border-radius:8px; background-image:none; background-color:transparent; box-shadow:none; }
+    #find button:hover { background-color:#353043; } #find button label { color:#e4dff0; } #find button:disabled label { color:#5d576b; }
     * { font-family: "Segoe UI","Open Sans","Noto Sans",sans-serif; font-size:13px; }
     #titlebar scrolledwindow, #titlebar viewport { background:none; border:none; } #titlebar undershoot, #titlebar overshoot { background:none; }
     #titlebar #tab, #titlebar #front { min-height:32px; margin:0; }

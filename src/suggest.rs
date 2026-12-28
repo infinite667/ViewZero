@@ -114,7 +114,7 @@ fn build(typed: &str, online: &[String], grew: bool) -> (Vec<Row>, Option<String
     }
     (rows, done.map(|d| d.0))
 }
-unsafe fn content(edit: HWND) -> String {
+pub unsafe fn content(edit: HWND) -> String {
     let mut buf = vec![0u16; GetWindowTextLengthW(edit) as usize + 1];
     let n = GetWindowTextW(edit, buf.as_mut_ptr(), buf.len() as i32);
     String::from_utf16_lossy(&buf[..n as usize])

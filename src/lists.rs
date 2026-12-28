@@ -1,5 +1,5 @@
-// Filter data is never executable code. Only the trusted, compiled-in snapshot
-// is deserialized. Downloaded data is checked as plain text and parsed locally.
+// Filter data is never executable code. The lists inside ViewZero and the downloaded ones are
+// checked as plain text and parsed here.
 use super::*;
 use crate::filters::{self, version, MAX};
 use adblock::Engine;
@@ -20,6 +20,8 @@ struct Rules {
     versions: [String; 2],
 }
 static RULES: OnceLock<RwLock<Rules>> = OnceLock::new();
+// The downloaded lists.
+static SAVED: OnceLock<PathBuf> = OnceLock::new();
 static CHECKING: AtomicBool = AtomicBool::new(false);
 static STATUS: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new("Bundled lists".into()));
 // Windows ships this decoder, so the download carries smaller data and no extra code.
@@ -54,19 +56,19 @@ pub fn unpack(data: &[u8]) -> Option<Vec<u8>> {
     }
 }
 fn built_in() -> Rules {
-    let bytes = unpack(include_bytes!(concat!(env!("OUT_DIR"), "/filters.lzms")))
-        .expect("embedded filter data");
-    let mut engine = Engine::default();
-    engine
-        .deserialize(&bytes)
-        .expect("embedded rules match the engine in Cargo.lock");
-    Rules {
-        engine,
-        versions: BASE.map(String::from),
-    }
+    let text = unpack(include_bytes!(concat!(env!("OUT_DIR"), "/filters.lzms"))).and_then(|b| String::from_utf8(b).ok());
+    let (a, b) = text.as_deref().and_then(|t| t.split_once('\0')).expect("embedded filter lists");
+    prepare(a.into(), b.into(), &BASE).expect("embedded filter lists")
 }
+// Only one of the two is read, so a start with downloaded lists does not prepare the others too.
 fn rules() -> &'static RwLock<Rules> {
-    RULES.get_or_init(|| RwLock::new(built_in()))
+    RULES.get_or_init(|| {
+        let saved = SAVED.get().and_then(read_cache).and_then(|(a, b)| prepare(a, b, &BASE));
+        if saved.is_some() {
+            *STATUS.lock().unwrap() = "Saved lists".into();
+        }
+        RwLock::new(saved.unwrap_or_else(built_in))
+    })
 }
 pub fn inspect() -> ([String; 2], String) {
     let versions = RULES
@@ -84,10 +86,9 @@ pub fn popup(uri: &str, origin: &str) -> bool {
 pub fn selectors(uri: &str, classes: &[String], ids: &[String]) -> Vec<String> {
     filters::selectors(&rules().read().unwrap().engine, uri, classes, ids)
 }
-fn prepare(a: String, b: String) -> Option<Rules> {
+fn prepare(a: String, b: String, current: &[impl AsRef<str>; 2]) -> Option<Rules> {
     let versions = [version(&a, "EasyList")?, version(&b, "EasyPrivacy")?];
-    let current = rules().read().unwrap().versions.clone();
-    if versions.iter().zip(&current).any(|(v, c)| v < c) {
+    if versions.iter().zip(current).any(|(v, c)| v.as_str() < c.as_ref()) {
         return None;
     }
     Some(Rules { engine: filters::build(a, b)?, versions })
@@ -244,7 +245,8 @@ fn refresh(path: &PathBuf) -> Option<&'static str> {
         version(&a, "EasyList"),
         version(&b, "EasyPrivacy")
     );
-    let next = prepare(a.clone(), b.clone()).or_else(|| {
+    let current = rules().read().unwrap().versions.clone();
+    let next = prepare(a.clone(), b.clone(), &current).or_else(|| {
         eprintln!("validation failed");
         None
     })?;
@@ -261,17 +263,9 @@ pub fn start(manual: bool) {
     }
     let auto = store::pref("updates");
     let path = profiles::root().join("lists.txt");
+    let _ = SAVED.set(path.clone());
     std::thread::spawn(move || {
-        let first = RULES.get().is_none();
         rules();
-        if first {
-            if let Some((a, b)) = read_cache(&path) {
-                if let Some(next) = prepare(a, b) {
-                    *rules().write().unwrap() = next;
-                    *STATUS.lock().unwrap() = "Saved lists".into();
-                }
-            }
-        }
         let fresh = path
             .metadata()
             .ok()
@@ -339,8 +333,8 @@ mod tests {
         let path = std::env::temp_dir().join(format!("vz-{}.txt", std::process::id()));
         assert!(refresh(&path).is_some());
         let (a, b) = read_cache(&path).unwrap();
-        assert!(prepare(a, b).is_some());
-        assert!(prepare("bad".into(), "bad".into()).is_none());
+        assert!(prepare(a, b, &BASE).is_some());
+        assert!(prepare("bad".into(), "bad".into(), &BASE).is_none());
         std::fs::remove_file(path).unwrap();
     }
 }

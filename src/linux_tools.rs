@@ -8,6 +8,7 @@ extern "C" {
     fn gtk_widget_hide(w: P);
     fn gtk_widget_get_visible(w: P) -> i32;
     fn gtk_widget_is_focus(w: P) -> i32;
+    fn gtk_widget_set_sensitive(w: P, on: i32);
     fn gtk_widget_set_margin_top(w: P, n: i32);
     fn gtk_widget_set_margin_end(w: P, n: i32);
     fn gtk_widget_set_tooltip_text(w: P, s: Str);
@@ -48,6 +49,7 @@ const OPTIONS: u32 = 1 | 16;
 const MOST: u32 = 1000;
 thread_local! {
     static BAR: Cell<[P; 3]> = const { Cell::new([NIL; 3]) };
+    static ARROWS: Cell<[P; 2]> = const { Cell::new([NIL; 2]) };
     static BUTTON: Cell<P> = const { Cell::new(NIL) };
     // The view that is being searched, and its two signal connections.
     static FOUND: Cell<(P, usize, usize)> = const { Cell::new((NIL, 0, 0)) };
@@ -55,11 +57,12 @@ thread_local! {
     static LOOKED: RefCell<(usize, String)> = const { RefCell::new((0, String::new())) };
 }
 
-unsafe fn flat(label: Str, tip: Str, cb: unsafe extern "C" fn(P, P), into: P) {
+unsafe fn flat(label: Str, tip: Str, cb: unsafe extern "C" fn(P, P), into: P) -> P {
     let b = gtk_button_new_with_label(label);
     gtk_widget_set_tooltip_text(b, tip);
     on(b, "clicked", cb as P, 0);
     gtk_box_pack_start(into, b, 0, 0, 0);
+    b
 }
 pub unsafe fn attach(layer: P, address: P) {
     let bar = gtk_box_new(0, 4);
@@ -74,14 +77,18 @@ pub unsafe fn attach(layer: P, address: P) {
     gtk_box_pack_start(bar, entry, 0, 0, 0);
     let count = gtk_label_new(c"".as_ptr());
     gtk_box_pack_start(bar, count, 0, 0, 4);
-    flat(c"↑".as_ptr(), c"Previous (Shift+Enter)".as_ptr(), previous, bar);
-    flat(c"↓".as_ptr(), c"Next (Enter)".as_ptr(), next, bar);
+    let arrows = [
+        flat(c"↑".as_ptr(), c"Previous (Shift+Enter)".as_ptr(), previous, bar),
+        flat(c"↓".as_ptr(), c"Next (Enter)".as_ptr(), next, bar),
+    ];
     flat(c"×".as_ptr(), c"Close (Esc)".as_ptr(), shut, bar);
     gtk_widget_show_all(bar);
     gtk_widget_hide(bar);
     gtk_widget_set_no_show_all(bar, 1);
     gtk_overlay_add_overlay(layer, bar);
     BAR.set([bar, entry, count]);
+    ARROWS.set(arrows);
+    say("", false);
     // Shows only on pages that hold an article, as on Windows.
     let read = gtk_button_new_with_label(c"Aa".as_ptr());
     gtk_widget_set_name(read, c"flat".as_ptr());
@@ -98,6 +105,15 @@ fn front() -> Option<P> {
 }
 
 // ---- Find in page
+// What the bar says, and whether there is a match to go to.
+unsafe fn say(text: &str, some: bool) {
+    let label = BAR.get()[2];
+    gtk_widget_set_name(label, if some || text.is_empty() { c"count" } else { c"none" }.as_ptr());
+    gtk_label_set_text(label, c(text).as_ptr());
+    for b in ARROWS.get() {
+        gtk_widget_set_sensitive(b, some as i32);
+    }
+}
 unsafe fn open() {
     if front().is_none() {
         return;
@@ -128,19 +144,19 @@ unsafe extern "C" fn shut(_: P, _: P) {
 }
 unsafe extern "C" fn counted(_: P, n: u32, _: P) {
     let text = match n {
-        0 => "No matches".into(),
+        0 => "No matches".to_owned(),
         1 => "1 match".into(),
         n if n >= MOST => format!("{MOST}+ matches"),
         n => format!("{n} matches"),
     };
-    gtk_label_set_text(BAR.get()[2], c(&text).as_ptr());
+    say(&text, n > 0);
 }
 unsafe extern "C" fn missing(_: P, _: P) {
-    gtk_label_set_text(BAR.get()[2], c"No matches".as_ptr());
+    say("No matches", false);
 }
 unsafe extern "C" fn changed(entry: P, _: P) {
     finish();
-    gtk_label_set_text(BAR.get()[2], c"".as_ptr());
+    say("", false);
     let text = string(gtk_entry_get_text(entry));
     let Some(view) = front() else { return };
     if text.is_empty() {
@@ -311,6 +327,16 @@ pub unsafe fn key(k: u32, ctrl: bool, shift: bool) -> bool {
     match k {
         // Ctrl+F
         0x46 | 0x66 if ctrl => open(),
+        // F3 and Ctrl+G
+        0xffc0 | 0x47 | 0x67 if ctrl || k == 0xffc0 => {
+            if !searching {
+                open()
+            } else if shift {
+                previous(NIL, NIL)
+            } else {
+                next(NIL, NIL)
+            }
+        }
         // Escape
         0xff1b if searching => shut(NIL, NIL),
         // Enter in the search box

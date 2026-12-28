@@ -54,6 +54,7 @@ pub fn version(text: &str, title: &str) -> Option<String> {
 }
 // EasyList, EasyPrivacy and ViewZero's own rules. Nothing when a short test fails.
 pub fn build(a: String, b: String) -> Option<Engine> {
+    crate::suffixes::ready();
     let mut set = FilterSet::new(false);
     set.add_filter_list(a, Default::default());
     set.add_filter_list(b, Default::default());

@@ -2,6 +2,12 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.9
+
+- Smaller: The download is about 30% smaller. No feature was taken out.
+- Bug fix, find command: Finding words on a page did not work as it should in 0.5.8. It is fixed.
+- Clean-up: We replaced a large part that only looked up the endings of site names, such as "co.uk", with a small list.
+
 ## 0.5.8
 
 - Rework: Thanks to our collaborators and contributors, we reworked most of ViewZero for Linux and gave it the features of the Windows version.

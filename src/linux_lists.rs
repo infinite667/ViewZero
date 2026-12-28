@@ -165,6 +165,7 @@ unsafe extern "C" fn open(folder: P) -> i32 {
 }
 // Loads the filter for the lists of today, or has it made first. `arrived` gets it in the end.
 pub unsafe fn load() {
+    crate::suffixes::ready();
     if WORKING.swap(true, Ordering::Relaxed) {
         return;
     }
