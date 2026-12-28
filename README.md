@@ -311,4 +311,12 @@ ViewZero is free. If you like it, you can [donate with PayPal](https://www.paypa
 
 [![GitHub](https://img.shields.io/badge/GITHUB-INFINITE667-181717?style=for-the-badge&logo=github&logoColor=white&labelColor=555555)](https://github.com/infinite667)
 
+## Contributor
+
+<div align="center">
+
+### Sara Neziri
+
+[![GitHub](https://img.shields.io/badge/GITHUB-SARA--NEZIRI--DEV-181717?style=for-the-badge&logo=github&logoColor=white&labelColor=555555)](https://github.com/sara-neziri-dev)
+
 </div>
