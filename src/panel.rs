@@ -789,6 +789,7 @@ pub fn tool(key: u32) {
                 open(Extensions);
             }
         }
+        find::OPEN | find::NEXT | find::PREVIOUS => find::tool(key),
         reader::READ => reader::toggle(),
         reader::TRANSLATE => open(Translate),
         site::TRANSLATE_NOW => {
@@ -2856,7 +2857,7 @@ impl Draw<'_> {
                     "Ctrl+U     View page source",
                     "Ctrl+Shift+J     Console",
                     "F12     Developer tools",
-                    "Ctrl+F     Find in the focused web page",
+                    "Ctrl+F     Find in the page",
                     "Ctrl+,     Settings",
                     "Ctrl + / − / 0     Adjust or reset zoom",
                     "Ctrl+Shift+Delete     Clear browsing data",

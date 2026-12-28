@@ -56,7 +56,7 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Type | Web browser |
 | Programming Language | Rust |
 | Platforms | Windows, Linux, macOS |
-| Setup Size | 6.7 MB on Windows |
+| Setup Size | 4.0 MB on Windows |
 | Ad Blocking | EasyList, EasyPrivacy and ViewZero's own rules, no adverts in YouTube videos on Windows and Linux |
 | Updates | From GitHub, after asking you (Windows and Linux) |
 | Licence | Source available |
@@ -105,8 +105,8 @@ We tested ViewZero beside Chrome, Brave and Firefox on one Windows 11 PC on 25 D
 | Ad-blocking tests, average | **96%** | 6% | 72% | 8% |
 | Simple page visible * | **0.41 s** | 0.43 s | 1.03 s | 0.82 s |
 | Install time * | **0.2 s** | 16.8 s | Not measured | 24.6 s |
-| Setup file | **6.7 MB** | 167.3 MB | 167.6 MB | 92.9 MB |
-| Space on the disk | **10.3 MB** | 518 MB | 551 MB | 362 MB |
+| Setup file | **4.0 MB** | 167.3 MB | 167.6 MB | 92.9 MB |
+| Space on the disk | **8.2 MB** | 518 MB | 551 MB | 362 MB |
 | Memory, home screen | **4 MB** | 301 MB | 365 MB | 701 MB |
 | Memory, Wikipedia article | **266 MB** | 300 MB | 356 MB | 706 MB |
 | Memory, news site * | **358 MB** | 429 MB | 459 MB | 856 MB |

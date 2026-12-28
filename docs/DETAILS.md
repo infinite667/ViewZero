@@ -20,7 +20,8 @@ It is a lightweight Windows x64 browser. It uses native Rust, Win32 and GDI+ con
 | Download manager | Ctrl+J |
 | History | Ctrl+H |
 | Toggle a bookmark, open bookmarks | Ctrl+D, Ctrl+Shift+B |
-| Print or find within a focused web page | Ctrl+P, Ctrl+F |
+| Print, or find in the page | Ctrl+P, Ctrl+F |
+| Next or previous match | F3 or Enter, Shift+F3 or Shift+Enter |
 | Zoom in, out, reset | Ctrl+plus, Ctrl+minus, Ctrl+0 |
 | Settings | Ctrl+comma |
 | Clear active profile data | Ctrl+Shift+Delete |
@@ -54,7 +55,7 @@ Type while the History, Bookmarks or Downloads panel is open to filter entries. 
 - ViewZero shows its own page when a site cannot be opened.
 - Private windows start with your saved settings. Changes made in them are not saved.
 - Private windows use WebView2 InPrivate and an in-memory app database. Private windows may share the same private session. Closing all private windows ends that session. Saved files and screenshots remain on disk. A timed private window requests closure after 15 minutes and may prompt if a transfer is still active.
-- EasyList and EasyPrivacy are compiled into the Windows browser. With updates enabled, normal windows check on web engine startup and hourly for a missing or four-day-old cache. Updates use HTTPS with no cookies, no redirects, bounded sizes and timeouts. An unsuccessful validation keeps the previous filters. Private windows read the local lists without checking for updates. The design runs no background service.
+- EasyList and EasyPrivacy come with the Windows browser as compressed text. With updates enabled, normal windows check on web engine startup and hourly for a missing or four-day-old cache. Updates use HTTPS with no cookies, no redirects, bounded sizes and timeouts. An unsuccessful validation keeps the previous filters. Private windows read the local lists without checking for updates. The design runs no background service.
 - Cosmetic filtering applies matching CSS selectors in the main page from its start. Downloaded scriptlets are never executed. Ads served by the same site as the content may still appear. This browser does not reproduce all Brave Shields features. Use a maintained production browser for sensitive activity until this prototype has had further testing and review.
 
 ## Profiles

@@ -47,7 +47,7 @@ function tar(files){
   oct(h.reduce((a,b)=>a+b,0),148,7);h[154]=0;
   parts.push(h,data,Buffer.alloc((512-data.length%512)%512));
  }
- return gzipSync(Buffer.concat([...parts,Buffer.alloc(1024)]),{level:9});
+ return Buffer.concat([...parts,Buffer.alloc(1024)]);
 }
 const parts=[Buffer.from('!<arch>\n')];
 function member(name,data){
@@ -56,7 +56,9 @@ function member(name,data){
  if(data.length%2)parts.push(Buffer.from('\n'));
 }
 member('debian-binary',Buffer.from('2.0\n'));
-member('control.tar.gz',tar([['control',control]]));
-member('data.tar.gz',tar([['usr/bin/viewzero',bin,0o755],['usr/bin/viewzero-torrent',read('torrent/target/release/viewzero-torrent'),0o755],['usr/share/applications/viewzero.desktop',desktop],['usr/share/viewzero/dusk.jpg',read('assets/dusk.jpg')],['usr/share/icons/hicolor/scalable/apps/viewzero.svg',read('assets/viewzero.svg')]]));
+member('control.tar.gz',gzipSync(tar([['control',control]]),{level:9}));
+// Every Debian and Ubuntu can unpack xz, and it is a good part smaller.
+const files=tar([['usr/bin/viewzero',bin,0o755],['usr/bin/viewzero-torrent',read('torrent/target/release/viewzero-torrent'),0o755],['usr/share/applications/viewzero.desktop',desktop],['usr/share/viewzero/dusk.jpg',read('assets/dusk.jpg')],['usr/share/icons/hicolor/scalable/apps/viewzero.svg',read('assets/viewzero.svg')]]);
+member('data.tar.xz',execFileSync('xz',['-9e','-c'],{input:files,maxBuffer:1<<28}));
 mkdirSync('dist',{recursive:true});
 writeFileSync(`dist/viewzero_${version}_amd64.deb`, Buffer.concat(parts));

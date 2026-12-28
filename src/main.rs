@@ -21,6 +21,8 @@ mod sealed;
 #[cfg(any(windows, target_os = "linux"))]
 mod filters;
 #[cfg(any(windows, target_os = "linux"))]
+mod suffixes;
+#[cfg(any(windows, target_os = "linux"))]
 mod matching;
 mod rules;
 mod shield;

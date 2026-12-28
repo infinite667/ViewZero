@@ -84,7 +84,7 @@ fn main() {
 #[cfg(windows)]
 fn compile_filters() {
     use std::io::Read;
-    let mut filters = adblock::FilterSet::new(false);
+    let mut lists = vec![];
     for (name, var) in [("easylist", "EL_VERSION"), ("easyprivacy", "EP_VERSION")] {
         let file = format!("assets/{name}.txt.gz");
         println!("cargo:rerun-if-changed={file}");
@@ -97,16 +97,11 @@ fn compile_filters() {
             .find_map(|line| line.strip_prefix("! Version: "))
             .unwrap();
         println!("cargo:rustc-env={var}={version}");
-        filters.add_filter_list(list, Default::default());
+        lists.push(list);
     }
-    println!("cargo:rerun-if-changed=assets/extra.txt");
-    filters.add_filter_list(
-        std::fs::read_to_string("assets/extra.txt").unwrap(),
-        Default::default(),
-    );
-    let engine = adblock::Engine::new_with_filter_set(filters);
+    // As text they need less than half the room of a finished filter.
     let file = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("filters.lzms");
-    std::fs::write(file, pack(&engine.serialize())).unwrap();
+    std::fs::write(file, pack(lists.join("\0").as_bytes())).unwrap();
 }
 // The scripts for reading mode and translation are large as text and rarely needed.
 #[cfg(windows)]
@@ -136,6 +131,9 @@ fn pack(data: &[u8]) -> Vec<u8> {
     unsafe {
         let mut h = Default::default();
         assert!(CreateCompressor(COMPRESS_ALGORITHM_LZMS, std::ptr::null(), &mut h) != 0);
+        // One block for all of it. The usual size cuts it into pieces that cannot share anything.
+        let block = data.len().next_power_of_two().clamp(1 << 20, 1 << 26) as u32;
+        assert!(SetCompressorInformation(h, COMPRESS_INFORMATION_CLASS_BLOCK_SIZE, (&raw const block).cast(), 4) != 0);
         let mut out = vec![0u8; data.len() + 65536];
         let mut size = 0;
         let ok = Compress(

@@ -544,7 +544,7 @@ pub fn tidy() {
         .spawn();
 }
 #[cfg(all(test, not(feature = "remover")))]
-mod tests {
+mod payload_tests {
     use super::*;
     use std::ptr::null_mut;
     #[test]

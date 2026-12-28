@@ -32,7 +32,7 @@ const VIOLET: u32 = 0xff8052ef;
 const PINK: u32 = 0xffe783fd;
 const DONE: u32 = WM_APP + 1;
 const STATUS: u32 = WM_APP + 2;
-static PHOTO: &[u8] = include_bytes!("../../assets/dusk.jpg");
+static PHOTO: &[u8] = include_bytes!("../../assets/dusk-small.jpg");
 static MESSAGE: Mutex<String> = Mutex::new(String::new());
 
 #[derive(Clone, Copy, PartialEq, Default)]

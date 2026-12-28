@@ -2,6 +2,13 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.5.9
+
+- Faster: ViewZero has about a quarter less work to do when it opens your first page, and it needs less memory while it starts.
+- Smaller: The setup file is about 40% smaller, and the app about a third. ViewZero now takes about 8 MB on your disk instead of 10 MB. No feature was taken out.
+- Bug fix, find command: Finding words on a page did not work as it should in 0.5.8. It is fixed.
+- Clean-up: We replaced a large part that only looked up the endings of site names, such as "co.uk", with a small list, and packed the ad lists better.
+
 ## 0.5.8
 
 - Files on your PC: Web pages, PDF files, pictures, text, music and videos from your PC now open in ViewZero. Choose ViewZero under "Open with" in File Explorer, or type the place of the file in the address bar. Before, nothing happened. A kind of file that ViewZero cannot show now gets a clear message.

@@ -121,7 +121,7 @@ pub fn resolve(input: &str) -> Option<String> {
     (allowed(&url) && allowed(&canonical)).then_some(canonical)
 }
 #[derive(Clone, Copy)]
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub enum Command {
     #[cfg(windows)]
     Utility(u32),
@@ -141,7 +141,7 @@ pub enum Command {
     Select(usize),
     Link(usize),
 }
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub enum Event {
     Cmd(Command),
     Open(String),
@@ -170,7 +170,7 @@ pub enum Event {
     Refresh,
     Start,
 }
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub struct Tab {
     pub url: String,
     pub view: Option<View>,
@@ -207,7 +207,8 @@ impl Tab {
             hidden: None,
         }
     }
-    #[cfg_attr(windows, allow(dead_code))]
+    // Windows writes the name of a tab in its own way.
+    #[cfg(any(not(windows), test))]
     pub fn label(&self) -> String {
         if self.url.is_empty() {
             return "New tab".into();
@@ -236,7 +237,7 @@ impl Tab {
 pub struct Browser {
     pub tabs: Vec<Tab>,
     pub at: usize,
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub groups: Vec<Group>,
     serial: u64,
     closed: Vec<String>,
