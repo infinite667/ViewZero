@@ -474,6 +474,7 @@ pub unsafe fn draw(name: &str, body: P) {
             if !private() {
                 toggle(body, "Save browsing history", "Up to 2,000 recent addresses, encrypted on this PC.", pref("history", true), 45);
                 toggle(body, "Ask where to save downloads", "When off, files go to your Downloads folder.", pref("confirm", false), 46);
+                toggle(body, "YouTube download button", "Below each video, to save it as MP4 or MP3. Gets the free yt-dlp from GitHub, about 6 MB, or 45 MB on older systems.", pref("youtube", true), 96);
                 option(body, "Import from another browser", "Bring your bookmarks and history from Brave, Chrome, Firefox and others.", "Import", false, 62);
             }
             option(body, "Timed private window", "Automatically closes after 15 minutes. Unsaved forms will be lost.", "Open", false, 47);
@@ -832,6 +833,10 @@ unsafe extern "C" fn act(pressed: P, code: P) {
         10 => update::check(true),
         40 => flip("restore", false, name),
         90 => flip("unload", true, name),
+        96 => {
+            flip("youtube", true, name);
+            shield::refresh();
+        }
         95 => {
             flip("marks_bar", true, name);
             extra::bookmarks_changed();

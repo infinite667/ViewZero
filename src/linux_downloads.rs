@@ -79,7 +79,7 @@ thread_local! {
     static ITEMS: RefCell<Vec<Item>> = const { RefCell::new(vec![]) };
     pub static BUTTON: Cell<P> = const { Cell::new(NIL) };
 }
-fn folder() -> PathBuf {
+pub fn folder() -> PathBuf {
     unsafe {
         let set = string(g_get_user_special_dir(2));
         if set.is_empty() {
@@ -214,6 +214,15 @@ unsafe extern "C" fn stop(_: P, d: P) {
     webkit_download_cancel(d);
     draw();
 }
+unsafe extern "C" fn stop_video(_: P, key: P) {
+    crate::grab::cancel(key as u64);
+    draw();
+}
+unsafe extern "C" fn hold_video(_: P, key: P) {
+    crate::grab::press(key as u64);
+    draw();
+    watch();
+}
 fn base(file: &str) -> String {
     std::path::Path::new(file).file_name().map_or("download".into(), |n| n.to_string_lossy().into_owned())
 }
@@ -252,6 +261,8 @@ pub struct Entry {
     pub path: String,
     pub gone: bool,
     download: P,
+    // One from YouTube: its number and how far it is.
+    pub video: Option<(u64, f64, &'static str)>,
 }
 fn megabytes(n: u64) -> String {
     match n {
@@ -261,7 +272,12 @@ fn megabytes(n: u64) -> String {
 }
 // Newest first, with those that are still being downloaded on top.
 pub unsafe fn list() -> Vec<Entry> {
-    let mut list: Vec<Entry> = ITEMS.with_borrow(|items| {
+    let mut list: Vec<Entry> = crate::grab::rows()
+        .into_iter()
+        .rev()
+        .map(|r| Entry { line: None, detail: r.detail(), video: Some((r.key, r.percent() as f64 / 100., r.button())), name: r.name, path: String::new(), gone: false, download: NIL })
+        .collect();
+    list.extend(ITEMS.with_borrow(|items| {
         items
             .iter()
             .rev()
@@ -275,16 +291,16 @@ pub unsafe fn list() -> Vec<Entry> {
                     State::Done => folder_of(&path),
                     State::Failed => "Not finished".into(),
                 };
-                Entry { line: None, name: base(&path), gone: i.state == State::Done && gone(&path), path, detail, download: if going { i.download } else { NIL } }
+                Entry { line: None, name: base(&path), gone: i.state == State::Done && gone(&path), path, detail, download: if going { i.download } else { NIL }, video: None }
             })
-            .collect()
-    });
+            .collect::<Vec<_>>()
+    }));
     if !private() {
         for line in files::read(LIST).lines().rev() {
             let Some((_, state, path)) = parse(line) else { continue };
             let done = state == "Done";
             let detail = if done { folder_of(path) } else { state.into() };
-            list.push(Entry { line: Some(line.into()), name: base(path), detail, path: path.into(), gone: done && gone(path), download: NIL });
+            list.push(Entry { line: Some(line.into()), name: base(path), detail, path: path.into(), gone: done && gone(path), download: NIL, video: None });
         }
     }
     list
@@ -306,7 +322,7 @@ pub fn drop_line(line: &str) {
     files::change(LIST, |old| old.lines().filter(|l| *l != line).collect::<Vec<_>>().join("\n"));
 }
 pub fn busy() -> bool {
-    ITEMS.with_borrow(|items| items.iter().any(|i| i.state == State::Getting))
+    crate::grab::busy() || ITEMS.with_borrow(|items| items.iter().any(|i| i.state == State::Getting))
 }
 thread_local! {
     static PANEL: Cell<P> = const { Cell::new(NIL) };
@@ -314,7 +330,7 @@ thread_local! {
     // The files behind the rows.
     static SHOWN: RefCell<Vec<Entry>> = const { RefCell::new(vec![]) };
     // The text and the bar of each download that is on its way.
-    static LIVE: RefCell<Vec<(P, P, P)>> = const { RefCell::new(vec![]) };
+    static LIVE: RefCell<Vec<(P, Option<(u64, &'static str, String)>, P, P)>> = const { RefCell::new(vec![]) };
     static TICKING: Cell<bool> = const { Cell::new(false) };
 }
 unsafe fn showing() -> bool {
@@ -344,11 +360,18 @@ unsafe extern "C" fn tick(_: P) -> i32 {
         return 0;
     }
     let live = LIVE.with_borrow(Clone::clone);
-    let now = ITEMS.with_borrow(|i| i.iter().filter(|i| i.state == State::Getting).count());
-    if now != live.len() {
+    let videos = crate::grab::rows();
+    let now = videos.len() + ITEMS.with_borrow(|i| i.iter().filter(|i| i.state == State::Getting).count());
+    let same = |v: &Option<(u64, &str, String)>| v.as_ref().is_none_or(|v| videos.iter().any(|r| r.key == v.0 && r.button() == v.1 && r.name == v.2));
+    if now != live.len() || !live.iter().all(|l| same(&l.1)) {
         draw();
     } else {
-        for (d, text, bar) in live {
+        for (d, video, text, bar) in live {
+            if let Some(r) = video.and_then(|v| videos.iter().find(|r| r.key == v.0)) {
+                gtk_label_set_text(text, c(&r.detail()).as_ptr());
+                gtk_progress_bar_set_fraction(bar, r.percent() as f64 / 100.);
+                continue;
+            }
             gtk_label_set_text(text, c(&progress(d)).as_ptr());
             gtk_progress_bar_set_fraction(bar, webkit_download_get_estimated_progress(d));
         }
@@ -391,7 +414,7 @@ unsafe fn draw() {
     }
     for (i, e) in shown.iter().enumerate() {
         let text = gtk_box_new(1, 1);
-        if e.download.is_null() {
+        if e.download.is_null() && e.video.is_none() {
             words(text, &e.name, if e.gone { "keys" } else { "strong" });
             words(text, if e.gone { GONE } else { &e.detail }, if e.gone { "warn" } else { "keys" });
             let row = gtk_button_new();
@@ -406,15 +429,27 @@ unsafe fn draw() {
             words(text, &e.name, "strong");
             let detail = words(text, &e.detail, "keys");
             let bar = gtk_progress_bar_new();
-            gtk_progress_bar_set_fraction(bar, webkit_download_get_estimated_progress(e.download));
+            gtk_progress_bar_set_fraction(bar, e.video.map_or_else(|| webkit_download_get_estimated_progress(e.download), |v| v.1));
             gtk_box_pack_start(text, bar, 0, 0, 4);
             gtk_box_pack_start(line, text, 1, 1, 0);
             let cancel = gtk_button_new_with_label(c"Cancel".as_ptr());
             gtk_widget_set_valign(cancel, 3);
-            on(cancel, "clicked", stop as P, e.download as usize);
-            gtk_box_pack_end(line, cancel, 0, 0, 0);
+            match e.video {
+                Some((key, _, label)) => {
+                    on(cancel, "clicked", stop_video as P, key as usize);
+                    gtk_box_pack_end(line, cancel, 0, 0, 0);
+                    let hold = gtk_button_new_with_label(c(label).as_ptr());
+                    gtk_widget_set_valign(hold, 3);
+                    on(hold, "clicked", hold_video as P, key as usize);
+                    gtk_box_pack_end(line, hold, 0, 0, 0);
+                }
+                None => {
+                    on(cancel, "clicked", stop as P, e.download as usize);
+                    gtk_box_pack_end(line, cancel, 0, 0, 0);
+                }
+            }
             gtk_box_pack_start(body, line, 0, 0, 0);
-            LIVE.with_borrow_mut(|l| l.push((e.download, detail, bar)));
+            LIVE.with_borrow_mut(|l| l.push((e.download, e.video.map(|v| (v.0, v.2, e.name.clone())), detail, bar)));
         }
     }
     SHOWN.set(shown);
@@ -436,9 +471,19 @@ pub unsafe fn show_at(button: P) {
     gtk_popover_set_relative_to(PANEL.get(), button);
     draw();
     extra::show_panel(PANEL.get());
-    if busy() && !TICKING.replace(true) {
+    watch();
+}
+unsafe fn watch() {
+    if (busy() || !crate::grab::rows().is_empty()) && !TICKING.replace(true) {
         g_timeout_add(300, tick, NIL);
     }
+}
+// A file that did not come through the web engine.
+pub fn keep(file: PathBuf) {
+    if !private() {
+        files::change(LIST, |old| kept(old, seconds(), "Done", &file.to_string_lossy()));
+    }
+    ITEMS.with_borrow_mut(|i| i.push(Item { download: NIL, file: Some(file), state: State::Done, at: seconds() }));
 }
 pub unsafe fn open_saved() {
     open_folder(NIL, NIL);

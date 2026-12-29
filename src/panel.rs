@@ -1989,7 +1989,7 @@ impl Draw<'_> {
             self.g.panel(rect(x, y, w, 64), 10, CARD);
             text(self.dc, rect(x + 12, y + 5, w - 88, 24), &job.file, 14, 600, WHITE, false);
             text(self.dc, rect(x + 12, y + 28, w - 88, 20), &job.detail, 12, 400, MUTED, false);
-            let icon = if job.resume { 0xe768 } else { 0xe769 };
+            let icon = match job.button { "Pause" => 0xe769, "Resume" => 0xe768, _ => 0xe72c };
             self.button_icon(rect(x + w - 72, y + 12, 31, 31), icon, Click::Transfer(job.index, false));
             self.button_icon(rect(x + w - 38, y + 12, 31, 31), 0xe711, Click::Transfer(job.index, true));
             self.g.panel(rect(x + 12, y + 53, w - 24, 4), 2, 0x484156);
@@ -2822,6 +2822,11 @@ impl Draw<'_> {
                         "When off, WebView2 uses its default download location.",
                     );
                 }
+                self.toggle(
+                    "youtube",
+                    "YouTube download button",
+                    "Below each video, to save it as MP4 or MP3. Gets the free yt-dlp from GitHub, about 26 MB.",
+                );
                 if !private() {
                     self.option(
                         "Import from another browser",
@@ -3010,7 +3015,7 @@ impl Draw<'_> {
                 self.transfer(
                     (&job.file, &job.detail, job.percent),
                     (
-                        if job.resume { "Resume" } else { "Pause" },
+                        job.button,
                         Click::Transfer(job.index, false),
                     ),
                     ("Cancel", Click::Transfer(job.index, true)),

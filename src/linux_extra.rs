@@ -10,7 +10,7 @@ use std::{
 };
 
 #[repr(C)]
-struct GError {
+pub struct GError {
     domain: u32,
     code: i32,
     message: Str,

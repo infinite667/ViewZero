@@ -278,6 +278,8 @@ mod persons;
 pub use extra::{popup, Popup};
 #[path = "linux_downloads.rs"]
 mod downloads;
+#[path = "linux_grab.rs"]
+pub mod grabber;
 #[path = "linux_panels.rs"]
 mod panels;
 #[path = "linux_shield.rs"]
@@ -370,6 +372,7 @@ unsafe fn on(w: P, name: &str, cb: P, data: usize) {
 }
 unsafe extern "C" fn source(w: P, _: P, id: P) {
     let s = string(webkit_web_view_get_uri(w));
+    grabber::page(&s);
     if opens(&s) || s == "about:blank" {
         dispatch(Event::Source(id as u64, s));
     }
@@ -394,6 +397,11 @@ unsafe extern "C" fn policy(w: P, d: P, kind: i32, id: P) -> i32 {
             if let Some(id) = url.strip_prefix("viewzero-add:") {
                 if string(webkit_web_view_get_uri(w)).starts_with("https://chromewebstore.google.com/") {
                     ext::add(id);
+                }
+            }
+            if let Some(order) = url.strip_prefix("viewzero-save:") {
+                if extra::clicked(action) && extra::front_view() == Some(w) {
+                    grabber::order(order, &string(webkit_web_view_get_uri(w)));
                 }
             }
             // Only a click may ask to open another app.
@@ -1371,6 +1379,7 @@ pub fn run() {
         extra::quitting();
         ext::run::save_now();
         shutdown();
+        crate::grab::shutdown();
         clear::leaving();
         gtk_widget_destroy(win);
         safe::end();

@@ -158,7 +158,7 @@ fn other_app(kind: &str) -> Option<String> {
     let file = Path::new(&program).file_stem().map(|s| s.to_string_lossy().into_owned());
     ask(4).filter(|n| !n.trim().is_empty()).or(file)
 }
-fn downloads() -> Option<PathBuf> {
+pub fn downloads() -> Option<PathBuf> {
     unsafe {
         let mut p = null_mut();
         let found = SHGetKnownFolderPath(&FOLDERID_Downloads, 0x8000, null_mut(), &mut p) >= 0;

@@ -274,6 +274,15 @@ impl Shield {
                         }
                         return Ok(());
                     }
+                    if let Some(order) = url.strip_prefix("viewzero-save:") {
+                        a.SetCancel(true)?;
+                        let mut uri = PWSTR::null();
+                        web.Source(&mut uri)?;
+                        if clicked.as_bool() && actions::page().as_ref() == Some(&web) {
+                            grabber::order(order, &take_pwstr(uri));
+                        }
+                        return Ok(());
+                    }
                     // The page stays, and the web engine reports the link before it opens an app.
                     if outside::link(&url) {
                         return Ok(());

@@ -284,6 +284,7 @@ pub fn pref(name: &str) -> bool {
                 | "history"
                 | "shortcuts"
                 | "marks_bar"
+                | "youtube"
                 | "wallpaper"
                 | "confirm"
                 | "ask"

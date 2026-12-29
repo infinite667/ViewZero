@@ -10,11 +10,11 @@ pub const ASK: u32 = WM_APP + 23;
 const LONGEST: usize = 8000;
 // Pages have no business with these: they run code, read files, belong to a browser, or are known
 // from attacks on Windows. Magnet links have their own question.
-const NEVER: [&str; 42] = [
+const NEVER: [&str; 43] = [
     "about", "afp", "blob", "chrome", "chrome-extension", "data", "devtools", "disk", "disks", "edge",
     "extension", "file", "filesystem", "hcp", "http", "https", "ie.http", "javascript", "ldap", "magnet",
     "mhtml", "mk", "ms-cxh", "ms-cxh-full", "ms-help", "ms-its", "ms-msdt", "ms-officecmd", "nntp", "res",
-    "search", "search-ms", "shell", "vbscript", "view-source", "viewzero", "viewzero-add",
+    "search", "search-ms", "shell", "vbscript", "view-source", "viewzero", "viewzero-add", "viewzero-save",
     "vnd.ms.radio", "ws", "wss", "ftp", "its",
 ];
 struct Wish {

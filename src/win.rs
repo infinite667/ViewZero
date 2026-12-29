@@ -90,6 +90,8 @@ mod lists;
 mod panel;
 #[path = "find.rs"]
 mod find;
+#[path = "grabber.rs"]
+pub mod grabber;
 #[path = "question.rs"]
 mod question;
 #[path = "stray.rs"]
@@ -344,6 +346,9 @@ impl View {
                             status
                         });
                         post(Event::Broken(id, Some((text, shield.address()))));
+                    }
+                    if success.as_bool() {
+                        grabber::page(&w, &shield.address());
                     }
                     if success.as_bool() && !private() {
                         let mut uri = PWSTR::null();
@@ -1126,6 +1131,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
         suggest::CHANGED => suggest::news(),
         WM_TIMER if wp == suggest::ASK_TIMER => suggest::ask(),
         extension::CHANGED => extension::news(),
+        grabber::CHANGED => grabber::news(),
         torrent::CHANGED => {
             if wp == 1 {
                 panel::ask_torrent();
@@ -1285,6 +1291,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 record::finish_now();
                 store::save_session(session());
                 let wait = clear::leave();
+                crate::grab::shutdown();
                 shutdown();
                 if wait {
                     // Pages end first, so that they cannot store anything again.
@@ -1518,6 +1525,7 @@ pub fn run() {
             DispatchMessageW(&msg);
         }
         panel::passwords::end();
+        crate::grab::shutdown();
         shutdown();
         site::shutdown();
         POSTED.take();
