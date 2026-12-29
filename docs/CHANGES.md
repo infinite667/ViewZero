@@ -2,6 +2,11 @@
 
 ViewZero shows this list after an update. Put the newest version first. Write every line as "- Title: What changed."
 
+## 0.6.0
+
+- Bookmarks bar: Your bookmarks now sit below the address, with their icons. Those that do not fit are behind the "…" at the end. Right-click one to open it in a new tab, move it to the front or remove it. You can hide the bar under Settings, Appearance.
+- YouTube downloads: Below each video on YouTube there is now a Download button. Choose MP4 with any quality the video has, or MP3 with up to 320 kbps. In a playlist you can take the video you watch or the whole list. ViewZero gets the free program yt-dlp from GitHub for this, about 26 MB, when you first open YouTube. You can turn the button off under Settings, Privacy. Please only save what you have the right to save.
+
 ## 0.5.9
 
 - Faster: ViewZero has about a quarter less work to do when it opens your first page, and it needs less memory while it starts.

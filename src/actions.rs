@@ -152,7 +152,7 @@ pub struct Progress {
     pub file: String,
     pub detail: String,
     pub percent: i32,
-    pub resume: bool,
+    pub button: &'static str,
 }
 thread_local! {
     static JOBS:RefCell<Vec<Transfer>>=const{RefCell::new(vec![])};
@@ -290,6 +290,15 @@ pub unsafe fn process() {
     SetTimer(hwnd(), TICK, 400, None);
     redraw();
 }
+pub fn finished(file: String) {
+    store::record("downloads", &file);
+    FRESH.set(true);
+    DONE.with_borrow_mut(|d| {
+        d.retain(|f| *f != file);
+        d.insert(0, file);
+        d.truncate(50);
+    });
+}
 pub const TICK: usize = 73;
 // Runs while something downloads. A small file can be complete before anyone listens, for example
 // while the person still chooses a folder, so this asks instead of waiting for the news.
@@ -316,13 +325,7 @@ pub fn trim() {
     }
     release(false);
     for file in ended {
-        store::record("downloads", &file);
-        FRESH.set(true);
-        DONE.with_borrow_mut(|d| {
-            d.retain(|f| *f != file);
-            d.insert(0, file.clone());
-            d.truncate(50);
-        });
+        finished(file.clone());
         if file.to_ascii_lowercase().ends_with(".torrent") {
             torrent::offer(&file);
         }
@@ -340,15 +343,21 @@ pub fn recent() -> Vec<Vec<String>> {
     rows
 }
 pub fn count() -> usize {
-    JOBS.with_borrow(|q| q.len())
+    JOBS.with_borrow(|q| q.len()) + crate::grab::rows().len()
 }
 // How far all downloads are together. Without a known size there is no number.
 pub fn share() -> Option<Option<i32>> {
+    let mut grabbed = crate::grab::rows();
+    grabbed.retain(|r| !r.stopped());
     JOBS.with_borrow(|q| {
-        if q.is_empty() {
+        if q.is_empty() && grabbed.is_empty() {
             return None;
         }
-        let (mut done, mut total) = (0i64, 0i64);
+        if grabbed.iter().any(|r| r.total == 0) {
+            return Some(None);
+        }
+        let mut done: i64 = grabbed.iter().map(|r| r.done as i64).sum();
+        let mut total: i64 = grabbed.iter().map(|r| r.total as i64).sum();
         for j in q {
             let (mut d, mut t) = (0i64, 0i64);
             unsafe {
@@ -365,6 +374,17 @@ pub fn share() -> Option<Option<i32>> {
     })
 }
 pub fn progress() -> Vec<Progress> {
+    let mut all = transfers();
+    all.extend(crate::grab::rows().into_iter().map(|r| Progress {
+        index: grabber::FIRST + r.key as usize,
+        detail: r.detail(),
+        percent: r.percent(),
+        button: r.button(),
+        file: r.name,
+    }));
+    all
+}
+fn transfers() -> Vec<Progress> {
     JOBS.with_borrow_mut(|q| {
         q.iter_mut()
             .enumerate()
@@ -412,13 +432,16 @@ pub fn progress() -> Vec<Progress> {
                     file,
                     detail,
                     percent,
-                    resume: resume.as_bool(),
+                    button: if resume.as_bool() { "Resume" } else { "Pause" },
                 }
             })
             .collect()
     })
 }
 pub fn control(i: usize, cancel: bool) {
+    if let Some(key) = i.checked_sub(grabber::FIRST) {
+        return if cancel { crate::grab::cancel(key as u64) } else { crate::grab::press(key as u64) };
+    }
     if let Some(op) = JOBS.with_borrow(|q| q.get(i).map(|j| j.op.clone())) {
         unsafe {
             let mut can = windows::core::BOOL::default();
@@ -441,7 +464,7 @@ pub fn control(i: usize, cancel: bool) {
     }
 }
 pub fn busy() -> bool {
-    torrent::active() || JOBS.with_borrow(|q| !q.is_empty())
+    torrent::active() || crate::grab::busy() || JOBS.with_borrow(|q| !q.is_empty())
 }
 thread_local! {
     pub static MEMORY:Cell<usize>=const{Cell::new(0)};

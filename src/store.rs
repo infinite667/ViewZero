@@ -117,6 +117,8 @@ impl Db {
         // Older versions did not keep these. They fail when they are there already.
         db.run("ALTER TABLE library ADD COLUMN title TEXT;");
         db.run("ALTER TABLE library ADD COLUMN visits INTEGER;");
+        // Site icons of bookmarks, encrypted as the rest.
+        db.run("CREATE TABLE IF NOT EXISTS icons (site BLOB PRIMARY KEY, data BLOB NOT NULL);");
         db.run("CREATE TABLE IF NOT EXISTS keyring (id INTEGER PRIMARY KEY CHECK(id=1), key BLOB NOT NULL);");
         if private() && !cfg!(test) {
             if !guest() {
@@ -254,7 +256,7 @@ pub fn lost() -> bool {
 }
 // Gives up what cannot be read, so that new things can be saved.
 pub fn start_over() {
-    query("BEGIN IMMEDIATE; DELETE FROM library; DELETE FROM sites; DELETE FROM tabs; DELETE FROM groups; DELETE FROM keyring; COMMIT; PRAGMA wal_checkpoint(TRUNCATE);");
+    query("BEGIN IMMEDIATE; DELETE FROM library; DELETE FROM icons; DELETE FROM sites; DELETE FROM tabs; DELETE FROM groups; DELETE FROM keyring; COMMIT; PRAGMA wal_checkpoint(TRUNCATE);");
     LOST.set(false);
     KEY.take();
 }
@@ -281,6 +283,8 @@ pub fn pref(name: &str) -> bool {
                 | "sleep"
                 | "history"
                 | "shortcuts"
+                | "marks_bar"
+                | "youtube"
                 | "wallpaper"
                 | "confirm"
                 | "ask"
@@ -490,6 +494,47 @@ pub fn bookmark(url: &str) {
         record("bookmarks", url)
     }
 }
+// The first bookmarks with their titles, in the order of the bookmarks bar.
+pub fn first_marks(most: usize) -> Vec<(String, String)> {
+    if private() {
+        return vec![];
+    }
+    query(&format!("SELECT dec(value),dec(title) FROM library WHERE kind='bookmarks' ORDER BY id LIMIT {most}"))
+        .into_iter()
+        .filter(|r| !r[0].is_empty())
+        .map(|r| (r[0].clone(), r[1].clone()))
+        .collect()
+}
+// Moves a bookmark to the beginning. The lowest number comes first.
+pub fn first(url: &str) {
+    query(&format!("UPDATE library SET id=(SELECT MIN(id)-1 FROM library) WHERE kind='bookmarks' AND value={}", hide(url)));
+}
+// The most bytes of an icon that is kept.
+pub const ICON: usize = 65536;
+pub fn keep_icon(host: &str, png: &[u8]) -> bool {
+    if private() || png.is_empty() || png.len() >= ICON || icon(host).is_some_and(|old| old == png) {
+        return false;
+    }
+    DB.with(|db| db.unlock());
+    let Some(data) = KEY.with_borrow(|k| cipher::seal_same(k.as_ref()?, png)) else { return false };
+    query(&format!("INSERT OR REPLACE INTO icons VALUES({},X'{}')", hide(host), hex(&data)));
+    true
+}
+pub fn icon(host: &str) -> Option<Vec<u8>> {
+    let saved = query(&format!("SELECT hex(data) FROM icons WHERE site={}", hide(host))).first()?[0].clone();
+    KEY.with_borrow(|k| cipher::unseal(k.as_ref()?, b"", &unhex(&saved)?).map(|d| d.to_vec()))
+}
+// Deletes the icons of sites that have no bookmark any more.
+pub fn tidy_icons() {
+    let icons = query("SELECT dec(site),hex(site) FROM icons");
+    if private() || icons.is_empty() {
+        return;
+    }
+    let hosts: std::collections::HashSet<_> = query("SELECT dec(value) FROM library WHERE kind='bookmarks'").iter().map(|r| crate::shield::hostname(&r[0])).collect();
+    for r in icons.iter().filter(|r| !hosts.contains(&r[0])) {
+        query(&format!("DELETE FROM icons WHERE site=X'{}'", r[1]));
+    }
+}
 pub fn forget(kind: &str, value: &str) {
     if !private() && !value.is_empty() {
         query(&format!(
@@ -615,6 +660,15 @@ mod tests {
         let date = local(1_797_940_800).unwrap();
         assert!(date.starts_with("2026-12-2") && date.len() == 16, "{date}");
         record("bookmarks", "https://dates.example/");
+        record("bookmarks", "https://second.example/");
+        assert_eq!(first_marks(9).iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["https://dates.example/", "https://second.example/"]);
+        first("https://second.example/");
+        assert_eq!(first_marks(1)[0].0, "https://second.example/");
+        assert!(keep_icon("second.example", b"picture") && keep_icon("gone.example", b"old"));
+        assert_eq!(query("SELECT 1 FROM icons WHERE CAST(data AS TEXT) LIKE '%picture%'").len(), 0);
+        tidy_icons();
+        assert_eq!((icon("second.example").as_deref(), icon("gone.example")), (Some(&b"picture"[..]), None));
+        forget("bookmarks", "https://second.example/");
         let row = &rows("bookmarks")[0];
         assert_eq!(row[2].len(), 16, "{row:?}");
         bookmark("https://dates.example/");

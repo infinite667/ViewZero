@@ -99,7 +99,7 @@ pub struct Strip {
     reveal: bool,
     drag: Option<Drag>,
 }
-struct Icon(*mut gp::GpBitmap);
+pub struct Icon(pub *mut gp::GpBitmap);
 impl Drop for Icon {
     fn drop(&mut self) {
         unsafe { gp::GdipDisposeImage(self.0.cast()) };
@@ -107,7 +107,30 @@ impl Drop for Icon {
 }
 thread_local! {
     // By host, so a tab that sleeps keeps its icon. Only in memory.
-    static ICONS: RefCell<Vec<(String, Icon)>> = const { RefCell::new(vec![]) };
+    static ICONS: RefCell<Vec<(String, Icon, Vec<u8>)>> = const { RefCell::new(vec![]) };
+}
+pub unsafe fn draw_icon(g: &Canvas, host: &str, x: i32, y: i32) -> bool {
+    ICONS.with_borrow(|list| list.iter().find(|i| i.0 == host).map(|i| g.image(i.1 .0, x, y, 18)).is_some())
+}
+// Saves the icon of a page that has just become a bookmark.
+pub fn keep_icon(url: &str) {
+    let host = host(url);
+    if let Some(data) = ICONS.with_borrow(|list| list.iter().find(|i| i.0 == host).map(|i| i.2.clone())) {
+        store::keep_icon(&host, &data);
+    }
+}
+unsafe fn bytes(data: &IStream) -> Vec<u8> {
+    let mut out = vec![0u8; store::ICON];
+    let mut n = 0;
+    let _ = data.Read(out.as_mut_ptr().cast(), out.len() as u32, Some(&mut n));
+    // Larger ones are not kept.
+    out.truncate(if n as usize == store::ICON { 0 } else { n as usize });
+    let _ = data.Seek(0, windows::Win32::System::Com::STREAM_SEEK_SET, None);
+    out
+}
+pub unsafe fn from_bytes(data: &[u8]) -> Option<Icon> {
+    let p = windows_sys::Win32::UI::Shell::SHCreateMemStream(data.as_ptr(), data.len() as u32);
+    (!p.is_null()).then(|| IStream::from_raw(p)).and_then(|s| small(&s))
 }
 fn host(url: &str) -> String {
     crate::shield::hostname(url)
@@ -442,7 +465,7 @@ impl Item {
     // The icon of the site, or the sign of ViewZero when there is none.
     pub unsafe fn icon(&self, g: &Canvas, x: i32, y: i32) {
         ICONS.with_borrow(|list| match list.iter().find(|i| i.0 == self.host && !self.host.is_empty()) {
-            Some((_, icon)) => g.image(icon.0, x, y, 18),
+            Some((_, icon, _)) => g.image(icon.0, x, y, 18),
             None => g.mark(x, y, 18),
         });
     }
@@ -474,13 +497,14 @@ pub unsafe fn install(web: &ICoreWebView2, id: u64) -> WinResult<()> {
             w.GetFavicon(
                 COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
                 &GetFaviconCompletedHandler::create(Box::new(move |_, data| {
-                    if let Some(icon) = data.and_then(|d| small(&d)) {
+                    if let Some((raw, icon)) = data.and_then(|d| Some((bytes(&d), small(&d)?))) {
+                        marks::icon(&page, &raw);
                         ICONS.with_borrow_mut(|list| {
                             list.retain(|i| i.0 != page);
                             if list.len() >= 200 {
                                 list.remove(0);
                             }
-                            list.push((page, icon));
+                            list.push((page, icon, raw));
                         });
                         redraw();
                     }

@@ -94,7 +94,7 @@ fn run(text: &str, buttons: Vec<String>, kind: Kind, site: bool) -> bool {
         // What a menu asks stays in the middle, over that menu.
         let (x, y) = if site || owner == main {
             let (left, width) = address_box(dimensions().0);
-            let mut at = POINT { x: px(left + width / 2) - w / 2, y: px(bar() + 6) };
+            let mut at = POINT { x: px(left + width / 2) - w / 2, y: px(line() + 52) };
             ClientToScreen(main, &mut at);
             (at.x, at.y)
         } else {

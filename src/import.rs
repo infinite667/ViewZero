@@ -157,6 +157,7 @@ pub unsafe fn finish(found: isize) {
         format!("Added {}.", words.join(" and "))
     };
     MENU.with_borrow_mut(|m| m.step = Step::Finished(text));
+    marks::changed();
     panel::refresh_import();
 }
 fn read(s: &Source, what: u8) -> Found {

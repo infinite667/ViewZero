@@ -655,6 +655,7 @@ pub enum Pick {
     Reopen,
     Engine(i32),
     Tool(u32),
+    Mark(marks::Do, String),
     // A message for the text field, with its two values.
     Text(usize, u32, usize, isize),
     More(Vec<Entry>),

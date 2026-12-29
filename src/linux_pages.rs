@@ -253,6 +253,9 @@ pub fn pref(key: &str, start: bool) -> bool {
 pub unsafe fn flip_pref(key: &str) {
     write_flag(key, false);
 }
+pub unsafe fn flip_marks() {
+    write_flag("marks_bar", true);
+}
 unsafe fn flip(key: &str, start: bool, page: &str) {
     write_flag(key, start);
     go(page);
@@ -426,6 +429,7 @@ pub unsafe fn draw(name: &str, body: P) {
             caption("Window");
             toggle(body, "Vertical tabs", "Show the tabs as a list at the left side.", panels::vertical(), 14);
             if !private() {
+                toggle(body, "Bookmarks bar", "Show your bookmarks below the address. Without any, the bar stays away.", marks::on_bar(), 95);
                 toggle(body, "Reopen tabs on launch", "Bring back the tabs of this profile from last time. Only the one in front loads.", pref("restore", false), 40);
             }
             caption("New tab");
@@ -470,6 +474,7 @@ pub unsafe fn draw(name: &str, body: P) {
             if !private() {
                 toggle(body, "Save browsing history", "Up to 2,000 recent addresses, encrypted on this PC.", pref("history", true), 45);
                 toggle(body, "Ask where to save downloads", "When off, files go to your Downloads folder.", pref("confirm", false), 46);
+                toggle(body, "YouTube download button", "Below each video, to save it as MP4 or MP3. Gets the free yt-dlp from GitHub, about 6 MB, or 45 MB on older systems.", pref("youtube", true), 96);
                 option(body, "Import from another browser", "Bring your bookmarks and history from Brave, Chrome, Firefox and others.", "Import", false, 62);
             }
             option(body, "Timed private window", "Automatically closes after 15 minutes. Unsaved forms will be lost.", "Open", false, 47);
@@ -828,6 +833,14 @@ unsafe extern "C" fn act(pressed: P, code: P) {
         10 => update::check(true),
         40 => flip("restore", false, name),
         90 => flip("unload", true, name),
+        96 => {
+            flip("youtube", true, name);
+            shield::refresh();
+        }
+        95 => {
+            flip("marks_bar", true, name);
+            extra::bookmarks_changed();
+        }
         93 => tools::translate::pick_mine(pressed),
         94 => flip("translate", true, name),
         91 => flip("warm", true, name),
@@ -919,6 +932,7 @@ unsafe extern "C" fn act(pressed: P, code: P) {
             if ask::ask("Delete all bookmarks?\n\nThis cannot be undone.", "Delete", "Cancel", Kind::Danger) {
                 files::remove("bookmarks.txt");
                 files::remove("bookmark-titles.txt");
+                marks::forget_icons();
                 extra::bookmarks_changed();
                 go(name);
             }

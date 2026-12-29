@@ -13,6 +13,10 @@ mod platform;
 #[cfg(any(target_os = "linux", all(test, windows)))]
 mod convert;
 #[cfg(any(windows, target_os = "linux"))]
+mod grab;
+#[cfg(any(windows, target_os = "linux"))]
+mod mp4;
+#[cfg(any(windows, target_os = "linux"))]
 mod exports;
 #[cfg(any(windows, target_os = "linux"))]
 mod addons;

@@ -10,7 +10,7 @@ use std::{
 };
 
 #[repr(C)]
-struct GError {
+pub struct GError {
     domain: u32,
     code: i32,
     message: Str,
@@ -581,7 +581,8 @@ pub unsafe fn tool(i: usize) {
                 alert("The bookmark could not be saved.");
             }
             name_bookmark(&url, &string(webkit_web_view_get_title(w)));
-            MARKS_DIRTY.set(true);
+            marks::keep(w);
+            marks::dirty();
             dispatch(Event::Refresh);
         }
         1 => webkit_web_view_get_snapshot(w, 0, 0, NIL, shot, NIL),
@@ -630,37 +631,12 @@ unsafe extern "C" fn source_ready(r: P, res: P, _: P) {
 }
 
 // ---- Bookmarks
-thread_local! {
-    static MARKS_DIRTY: Cell<bool> = const { Cell::new(true) };
-}
 pub fn marks() -> Vec<String> {
     rules::marks(&files::read("bookmarks.txt"))
 }
 // Adds the page, or removes it when it is already there.
 pub fn mark(url: &str) -> bool {
     files::change("bookmarks.txt", |old| rules::marked(old, url))
-}
-unsafe fn show_bookmarks() {
-    if !MARKS_DIRTY.replace(false) {
-        return;
-    }
-    let menu = MARKMENU.get();
-    if menu.is_null() {
-        return;
-    }
-    gtk_container_foreach(menu, remove, NIL);
-    for (n, url) in marks().iter().enumerate() {
-        let short: String = url.chars().take(48).collect();
-        let item = gtk_menu_item_new_with_label(c(&short).as_ptr());
-        on(item, "activate", open_bookmark as P, n);
-        gtk_menu_shell_append(menu, item);
-    }
-    gtk_widget_show_all(menu);
-}
-unsafe extern "C" fn open_bookmark(_: P, n: P) {
-    if let Some(url) = marks().get(n as usize) {
-        dispatch(Event::Input(url.clone()));
-    }
 }
 
 // Page titles of bookmarks, in a file of their own so the bookmark list keeps its format.
@@ -683,9 +659,10 @@ fn name_bookmark(url: &str, title: &str) {
     let new = format!("{url}\t{title}");
     lines.push(&new);
     files::write("bookmark-titles.txt", &(lines.join("\n") + "\n"));
+    marks::dirty();
 }
 pub unsafe fn bookmarks_changed() {
-    MARKS_DIRTY.set(true);
+    marks::dirty();
     dispatch(Event::Refresh);
 }
 
@@ -736,6 +713,7 @@ unsafe fn bars(show: bool) {
     for bar in BARS.get() {
         gtk_widget_set_visible(bar, show as i32);
     }
+    marks::show(show);
 }
 unsafe fn full(on: bool) {
     if on && page().is_null() {
@@ -1051,7 +1029,7 @@ pub unsafe fn show(t: &Tab, links: P) -> Option<&'static str> {
     CURRENT_ID.set(t.generation);
     ADDRESS.with_borrow_mut(|a| a.clone_from(&t.url));
     ERROR.set(t.error);
-    show_bookmarks();
+    marks::draw();
     let (title, hint) = match t.error {
         Some(e) => {
             let (title, hint) = e.split_once('\n').unwrap_or((e, ""));

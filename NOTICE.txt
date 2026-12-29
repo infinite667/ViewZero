@@ -47,3 +47,7 @@ MIT License https://github.com/KillingSpark/zstd-rs/blob/master/LICENSE
 On Windows, ViewZero uses Microsoft Edge WebView2, distributed by Microsoft. Setup downloads
 the Microsoft Evergreen bootstrapper when WebView2 is missing. https://developer.microsoft.com/microsoft-edge/webview2/
 ViewZero is an independent project and is not affiliated with Brave or Microsoft.
+
+Videos from YouTube are found by yt-dlp (The Unlicense, https://github.com/yt-dlp/yt-dlp), which uses
+QuickJS-NG (MIT License, https://github.com/quickjs-ng/quickjs). Neither is part of ViewZero or its setup.
+ViewZero gets them, unmodified, from their own releases on GitHub when you first open YouTube.

@@ -348,6 +348,9 @@ pub unsafe fn apply(m: P) {
     for old in SCRIPTS.with_borrow_mut(|all| all.remove(&(m as usize))).unwrap_or_default() {
         webkit_user_content_manager_remove_script(m, old);
     }
+    if grabber::wanted() {
+        script(m, crate::grab::SCRIPT, 1, 1, None, &["https://www.youtube.com/*".into()], &[]);
+    }
     // As on Windows, extensions stay out of private windows.
     if private() {
         return;

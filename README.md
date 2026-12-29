@@ -72,6 +72,8 @@ It focuses on three things: performance, privacy and low use of resources. On ou
 | Tab Protection | Stops a page from turning your tab into an ad |
 | HTTPS First | Tries the secure address first and warns when a site has none |
 | Profiles | Separate history, bookmarks, Vault and settings for work, school or other people |
+| Bookmarks Bar | Your bookmarks below the address, with their icons (Windows and Linux) |
+| YouTube Downloads | Saves a video or a playlist as MP4 or MP3 with the free tool yt-dlp (Windows and Linux) |
 | Passwords | Saves them encrypted behind a master password and suggests them when you sign in |
 | Tab Groups | Named, coloured groups that fold, with pinned and muted tabs |
 | Import | Brings bookmarks and history from Brave, Chrome, Edge, Vivaldi, Opera and Firefox |
