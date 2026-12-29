@@ -273,16 +273,6 @@ These are for Windows.
 
 ---
 
-## Limitations
-
-- ViewZero is an early version. For sensitive work, use a browser with a longer record.
-- Some ads can still appear, above all those that come from the site itself.
-- The macOS version has fewer features and does not update itself. On Linux, downloads can be cancelled but not paused.
-- The files are not signed.
-- A translation is made by a computer and can be wrong. Check important text in the original.
-
----
-
 ## Building
 
 [Details](docs/DETAILS.md) explains how to build and test ViewZero, and how each part behaves.
