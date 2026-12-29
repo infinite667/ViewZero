@@ -32,7 +32,6 @@
 - [Keyboard Shortcuts](#keyboard-shortcuts)
 - [Architecture](#architecture)
 - [Privacy and Security](#privacy-and-security)
-- [Limitations](#limitations)
 - [Building](#building)
 - [Licence](#licence)
 - [Developer](#developer)
@@ -270,16 +269,6 @@ These are for Windows.
 - ViewZero for Windows and Linux remembers what each site may use, and you can change it at the left end of the address. On macOS, permissions last until the window closes.
 - An update installs only after you agree, and only if the file matches the checksum on GitHub.
 - A torrent never overwrites your files, and unsafe file names are refused.
-
----
-
-## Limitations
-
-- ViewZero is an early version. For sensitive work, use a browser with a longer record.
-- Some ads can still appear, above all those that come from the site itself.
-- The macOS version has fewer features and does not update itself. On Linux, downloads can be cancelled but not paused.
-- The files are not signed.
-- A translation is made by a computer and can be wrong. Check important text in the original.
 
 ---
 
