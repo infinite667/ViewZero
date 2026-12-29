@@ -302,7 +302,7 @@ ViewZero is free. If you like it, you can [donate with PayPal](https://www.paypa
 
 ## Contributor
 
-<div align="center">
+<div align="left">
 
 ### Sara Neziri
 
