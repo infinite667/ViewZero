@@ -32,7 +32,6 @@
 - [Keyboard Shortcuts](#keyboard-shortcuts)
 - [Architecture](#architecture)
 - [Privacy and Security](#privacy-and-security)
-- [Limitations](#limitations)
 - [Building](#building)
 - [Licence](#licence)
 - [Developer](#developer)
