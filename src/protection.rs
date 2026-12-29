@@ -393,9 +393,9 @@ impl Shield {
                         hwnd(),
                         &RECT {
                             left: px(x + width - 60),
-                            top: px(46),
+                            top: px(line() + 6),
                             right: px(x + width),
-                            bottom: px(81),
+                            bottom: px(line() + 41),
                         },
                         0,
                     );

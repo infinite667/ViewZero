@@ -190,6 +190,7 @@ pub const SITE: u32 = 201;
 pub const TABS: u32 = 202;
 // Moves the tabs from the top to the side, or back.
 pub const TURN: u32 = 208;
+pub const MARKS: u32 = 214;
 fn current() -> HWND {
     UI.with_borrow(|s| s.win)
 }
@@ -611,7 +612,7 @@ unsafe fn corner(p: Page, pw: i32) -> POINT {
         Menu => (row(w) - pw - 10).max(8),
         _ => w - pw - 10,
     };
-    let mut at = POINT { x: px(left), y: px(bar() + 3) };
+    let mut at = POINT { x: px(left), y: px(line() + 49) };
     ClientToScreen(hwnd(), &mut at);
     at
 }
@@ -774,6 +775,7 @@ pub fn tool(key: u32) {
         89 => open(Extensions),
         TABS => open(Tabs),
         TURN => click(Click::Toggle("vertical")),
+        MARKS => click(Click::Toggle("marks_bar")),
         KEY => open(Logins),
         VAULT => passwords::act(passwords::Act::Manage),
         PROFILES => open(Profiles),
@@ -822,8 +824,13 @@ pub fn tool(key: u32) {
                 return;
             }
             store::bookmark(&u);
-            SCREEN.with_borrow_mut(|s| s.saved = store::contains("bookmarks", &u));
-            redraw();
+            let title = SCREEN.with_borrow_mut(|s| {
+                s.saved = store::contains("bookmarks", &u);
+                s.strip.tabs.get(s.at).map(|t| t.name.clone()).unwrap_or_default()
+            });
+            store::title(&u, &title);
+            strip::keep_icon(&u);
+            super::marks::changed();
         }
         187 | 189 | 48 => {
             api::zoom(if key == 187 {
@@ -1001,6 +1008,9 @@ fn click(c: Click) {
             store::remove(id);
             UI.with_borrow_mut(|s| s.items = items(page));
             SCREEN.with_borrow_mut(|s| s.saved = store::contains("bookmarks", &s.url));
+            if page == Bookmarks {
+                super::marks::changed();
+            }
             redraw();
         }
         Click::Clear(kind) => {
@@ -1012,6 +1022,9 @@ fn click(c: Click) {
             }
             UI.with_borrow_mut(|s| s.items = items(page));
             SCREEN.with_borrow_mut(|s| s.saved = store::contains("bookmarks", &s.url));
+            if kind == "bookmarks" {
+                super::marks::changed();
+            }
             redraw();
         }
         Click::ClearOpen => clear_data(),
@@ -1070,6 +1083,10 @@ fn click(c: Click) {
                     SetFocus(field as HWND);
                     SendMessageW(field as HWND, m, w, l);
                 },
+                site::Pick::Mark(what, url) => {
+                    hide();
+                    super::marks::run(what, &url);
+                }
                 site::Pick::Reopen => {
                     hide();
                     command(Reopen);
@@ -2631,6 +2648,11 @@ impl Draw<'_> {
                     "Show the tabs as a list at the left side.",
                 );
                 if !private() {
+                    self.toggle(
+                        "marks_bar",
+                        "Bookmarks bar",
+                        "Show your bookmarks below the address. Without any, the bar stays away.",
+                    );
                     self.toggle(
                         "restore",
                         "Reopen tabs on launch",

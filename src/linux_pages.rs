@@ -253,6 +253,9 @@ pub fn pref(key: &str, start: bool) -> bool {
 pub unsafe fn flip_pref(key: &str) {
     write_flag(key, false);
 }
+pub unsafe fn flip_marks() {
+    write_flag("marks_bar", true);
+}
 unsafe fn flip(key: &str, start: bool, page: &str) {
     write_flag(key, start);
     go(page);
@@ -426,6 +429,7 @@ pub unsafe fn draw(name: &str, body: P) {
             caption("Window");
             toggle(body, "Vertical tabs", "Show the tabs as a list at the left side.", panels::vertical(), 14);
             if !private() {
+                toggle(body, "Bookmarks bar", "Show your bookmarks below the address. Without any, the bar stays away.", marks::on_bar(), 95);
                 toggle(body, "Reopen tabs on launch", "Bring back the tabs of this profile from last time. Only the one in front loads.", pref("restore", false), 40);
             }
             caption("New tab");
@@ -828,6 +832,10 @@ unsafe extern "C" fn act(pressed: P, code: P) {
         10 => update::check(true),
         40 => flip("restore", false, name),
         90 => flip("unload", true, name),
+        95 => {
+            flip("marks_bar", true, name);
+            extra::bookmarks_changed();
+        }
         93 => tools::translate::pick_mine(pressed),
         94 => flip("translate", true, name),
         91 => flip("warm", true, name),
@@ -919,6 +927,7 @@ unsafe extern "C" fn act(pressed: P, code: P) {
             if ask::ask("Delete all bookmarks?\n\nThis cannot be undone.", "Delete", "Cancel", Kind::Danger) {
                 files::remove("bookmarks.txt");
                 files::remove("bookmark-titles.txt");
+                marks::forget_icons();
                 extra::bookmarks_changed();
                 go(name);
             }

@@ -539,6 +539,8 @@ fn warm() {
 
 #[path = "strip.rs"]
 mod strip;
+#[path = "marks.rs"]
+mod marks;
 #[path = "dock.rs"]
 mod dock;
 #[path = "traces.rs"]
@@ -548,13 +550,13 @@ mod safe;
 #[path = "darkus.rs"]
 mod darkus;
 use darkus::*;
-// The height of everything above the page. With tabs at the side there is only one row.
+// The height of everything above the page.
 fn bar() -> i32 {
-    if strip::upright() { 46 } else { 86 }
+    line() + 46 + marks::high()
 }
-// Where the row with the address begins.
+// Where the row with the address begins. With tabs at the side it is the first one.
 fn line() -> i32 {
-    bar() - 46
+    if strip::upright() { 0 } else { 40 }
 }
 // How much of the width that row has. The window buttons share it when it is the only one.
 fn row(w: i32) -> i32 {
@@ -574,6 +576,8 @@ enum Action {
     // The name of a tab group, and the speaker on a tab.
     Folder(u32),
     Sound(usize),
+    // A place in the bookmarks bar.
+    Mark(usize),
     Go,
     Protect,
     Min,
@@ -615,6 +619,7 @@ impl Screen {
         self.shortcuts = store::pref("shortcuts");
         self.engine = engine().name;
         strip::settle();
+        marks::settle();
         if !self.photo {
             self.wallpaper = None;
         }
@@ -856,6 +861,7 @@ unsafe fn act(a: Action) {
         Action::Go=>submit(SEARCH.get()),
         Action::Folder(id)=>dispatch(Event::Tabs(Do::Fold(id))),
         Action::Sound(i)=>if let Some(key)=SCREEN.with_borrow(|s|s.strip.tabs.get(i).map(|t|t.key)){dispatch(Event::Tabs(Do::Mute(key)))},
+        Action::Mark(i)=>marks::click(i),
         Action::Min=>{ShowWindow(hwnd(),SW_MINIMIZE);}
         Action::Max=>{ShowWindow(hwnd(),if IsZoomed(hwnd())!=0{SW_RESTORE}else{SW_MAXIMIZE});}
         Action::Exit=>quit(),
@@ -1211,7 +1217,7 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
                 strip::press(at, action);
             } else {
                 ClientToScreen(win, &mut at);
-                strip::menu(action, at);
+                let _ = strip::menu(action, at) || marks::menu(action, (lp >> 16) as i16 as i32, at);
             }
         }
         WM_MOUSEMOVE | WM_LBUTTONUP | WM_MBUTTONUP => {
@@ -1250,11 +1256,13 @@ unsafe extern "system" fn procedure(win: HWND, msg: u32, wp: usize, lp: isize) -
             } else if msg == WM_MBUTTONUP {
                 if let Some(Action::Run(Select(i) | CloseAt(i)) | Action::Sound(i)) = action {
                     command(CloseAt(i))
+                } else if let Some(Action::Mark(i)) = action {
+                    marks::middle(i, true);
                 }
             } else if let Some(a) = action {
                 act(a);
                 return 0;
-            } else if y > px(line()) && y < px(bar()) {
+            } else if y > px(line()) && y < px(line() + 46) {
                 focus();
             } else if SCREEN.with_borrow(|s| s.home)
                 && (y - px(center(dimensions().1))).abs() < px(28)
@@ -1515,6 +1523,7 @@ pub fn run() {
         POSTED.take();
         SCREEN.take();
         strip::forget();
+        marks::forget();
         ENV.take();
         for f in FONTS.replace([null_mut(); 2]) {
             DeleteObject(f);

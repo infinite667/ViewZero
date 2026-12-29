@@ -256,7 +256,6 @@ thread_local! {
     static CUSTOM: Cell<P> = const { Cell::new(NIL) };
     // The start page shows why a page did not open.
     static FAILED: Cell<bool> = const { Cell::new(false) };
-    static MARKMENU:Cell<P>=const{Cell::new(NIL)};
     static TABS:Cell<P>=const{Cell::new(NIL)};
     static SIDE:Cell<P>=const{Cell::new(NIL)};
     static EDIT:Cell<P>=const{Cell::new(NIL)};
@@ -306,6 +305,8 @@ mod ask;
 use ask::Kind;
 #[path = "linux_tabs.rs"]
 mod tabs;
+#[path = "linux_marks.rs"]
+mod marks;
 #[path = "linux_torrent.rs"]
 mod torrent;
 #[path = "linux_single.rs"]
@@ -643,6 +644,7 @@ unsafe fn make_view(id: u64) {
     panels::VIEWS.with_borrow_mut(|v| v.push(w));
     on(w, "notify::uri", source as P, id as usize);
     on(w, "decide-policy", policy as P, id as usize);
+    on(w, "notify::favicon", marks::icon_changed as P, 0);
     extra::install(w, id);
     vault::watch(w);
     shield::watch(w, &from);
@@ -1135,6 +1137,7 @@ pub fn run() {
     #toolbar #address entry { background:transparent; border:none; }
     #titlebar { min-height:42px; padding:0 6px; } #titlebar button { min-height:22px; min-width:22px; padding:3px 6px; margin-top:0; margin-bottom:0; }
     #toolbar { padding:0 6px; min-height:44px; } #toolbar button { min-height:24px; padding:4px 8px; } #toolbar #address { min-height:34px; margin:4px 0; } #toolbar entry { min-height:30px; padding-top:0; padding-bottom:0; }
+    #marks { background-color:#1a1921; padding:0 6px 4px 6px; } #marks box, #marks scrolledwindow, #marks viewport { background-color:transparent; border:none; } #marks button { padding:2px 8px; min-height:24px; font-weight:500; } #marks undershoot, #marks overshoot { background:none; }
     #clock { font-size:60px; font-weight:600; margin:-6px 0; }
     #home #pill { background-color:#191821; border:1px solid #6a5e86; border-radius:17px; padding:0 9px 0 16px; }
     #pill entry { background:transparent; border:none; font-size:15px; }
@@ -1224,8 +1227,6 @@ pub fn run() {
         let more = gtk_button_new();
         gtk_widget_set_name(more, c"flat".as_ptr());
         gtk_button_set_image(more, art::icon("menu"));
-        // Bookmarks are listed on their page; this list is filled but not shown.
-        MARKMENU.set(gtk_menu_new());
         menu::attach(more);
         let puzzle = icon_button("puzzle", "Extensions");
         on(puzzle, "clicked", menu::extensions as P, 0);
@@ -1244,7 +1245,8 @@ pub fn run() {
             gtk_box_pack_start(bar, w, 0, 0, 0);
         }
         gtk_box_pack_start(bar, more, 0, 0, 0);
-        // Below the toolbar: the vertical tabs, then the pages.
+        marks::attach(root);
+        // Below the bars: the vertical tabs, then the pages.
         let middle = gtk_box_new(0, 0);
         gtk_widget_set_name(middle, c"frame".as_ptr());
         gtk_box_pack_start(root, middle, 1, 1, 0);

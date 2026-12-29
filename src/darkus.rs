@@ -663,6 +663,7 @@ impl Screen {
         let (top, all) = (line(), w);
         let w = row(w);
         g.panel(rect(0, top, all, 46), 0, PANEL);
+        self.marks(&g, dc, all);
         if up {
             self.list(&g, dc, h);
         } else {

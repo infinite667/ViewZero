@@ -66,7 +66,7 @@ unsafe extern "C" fn position(layer: P, child: P, area: *mut Area, _: P) -> i32 
 }
 #[path = "linux_pages.rs"]
 mod pages;
-pub use pages::{name_profile, flip_pref, apply_strict, pref, save_tabs, saved_tabs, visited};
+pub use pages::{name_profile, flip_pref, flip_marks, apply_strict, pref, save_tabs, saved_tabs, visited};
 const NAV: [(&str, &str); 14] = [
     ("Appearance", "M3 3h11v5M14 12v3H3V3M7 11l8-8 1.5 1.5-8 8-2 .5z"),
     ("Performance", "M2 2h14v14H2zM4 12l3-4 3 2 4-5"),
